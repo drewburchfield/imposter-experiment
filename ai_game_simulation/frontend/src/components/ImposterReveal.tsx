@@ -3,7 +3,8 @@
  */
 
 import React from 'react';
-import type { System1Summary } from '../types/game';
+import type { System1Summary, VisualArtifactEvent } from '../types/game';
+import { API_BASE_URL } from '../config/api';
 import './ImposterReveal.css';
 
 interface ImposterRevealProps {
@@ -13,6 +14,7 @@ interface ImposterRevealProps {
   detectionAccuracy: number;
   word: string;
   system1Summary?: System1Summary | null;
+  casePoster?: VisualArtifactEvent | null;
 }
 
 export const ImposterReveal: React.FC<ImposterRevealProps> = ({
@@ -22,6 +24,7 @@ export const ImposterReveal: React.FC<ImposterRevealProps> = ({
   detectionAccuracy,
   word,
   system1Summary,
+  casePoster,
 }) => {
   return (
     <div className="imposter-reveal-overlay">
@@ -116,6 +119,26 @@ export const ImposterReveal: React.FC<ImposterRevealProps> = ({
               </span>
             </div>
           </div>
+        </div>
+      )}
+
+      {casePoster && (
+        <div className="case-poster-card delay-3">
+          <div className="case-poster-header">
+            <span>🎨 Noir Case File Poster ({casePoster.model})</span>
+            <a
+              href={`${API_BASE_URL}${casePoster.image_url}`}
+              download={casePoster.filename}
+              className="poster-download-link"
+            >
+              Download
+            </a>
+          </div>
+          <img
+            src={`${API_BASE_URL}${casePoster.image_url}`}
+            alt={casePoster.caption}
+            className="case-poster-img"
+          />
         </div>
       )}
     </div>

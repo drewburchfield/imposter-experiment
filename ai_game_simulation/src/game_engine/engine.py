@@ -1,25 +1,31 @@
 """
-GameEngine - Orchestrates the imposter game with System 2 AI players (OpenRouter)
-and an optional System 1 referee & live suspicion radar (Google Gemini Decisions API).
+GameEngine - Orchestrates the imposter game with:
+- System 2 AI players (OpenRouter or local Vibe Proxy)
+- System 1 referee & live suspicion radar (Google Gemini Decisions API, gemini-decision-1)
+- Nano Banana 3 visual artist ("Imposter's Mind's Eye" round boards + Case File Poster)
+- Post-game popcorn discussion table talk
 """
 
+import asyncio
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum, auto
 import logging
 import random
 from typing import Any, Awaitable, Callable, Dict, List, Optional
+import uuid
 
 from langsmith import traceable
 
 from ..ai.decisions import GeminiDecisionsClient, System1ClueEvaluation
+from ..ai.nano_banana import GeneratedArtwork, NanoBananaArtist
 from ..ai.openrouter_sdk import (
     AVAILABLE_MODELS,
     OpenRouterSDKClient,
     get_model_id,
     is_valid_model_key,
 )
-from ..ai.schemas import ClueResponse, PlayerRole, SingleVoteResponse
+from ..ai.schemas import ClueResponse, PlayerRole, PostGameReaction, SingleVoteResponse
 from .history import GameHistory
 from .player import AIPlayer, GameContext
 from .validation import check_win_condition, resolve_vote_tie, validate_clue
@@ -35,7 +41,6 @@ DEFAULT_MODEL_DISTRIBUTION = {
     "qwen-coder": 1,    # Open source - Qwen
 }
 
-# Optional CLI display
 try:
     from ..utils.cli_display import (
         pause,
@@ -54,6 +59,7 @@ class GamePhase(Enum):
     SETUP = auto()
     CLUE_ROUND = auto()
     VOTING = auto()
+    POST_DISCUSSION = auto()
     REVEAL = auto()
     COMPLETE = auto()
 
@@ -74,6 +80,8 @@ class GameConfig:
 
     temperature: float = 0.7
     enable_system1: bool = True
+    enable_discussion: bool = True
+    enable_visuals: bool = True
 
     def __post_init__(self) -> None:
         self.word = self.word.strip()
@@ -122,6 +130,8 @@ class GameConfig:
             "default_model": self.default_model,
             "model_distribution": self.model_distribution,
             "enable_system1": self.enable_system1,
+            "enable_discussion": self.enable_discussion,
+            "enable_visuals": self.enable_visuals,
         }
 
 
@@ -153,8 +163,20 @@ class SingleVoteRecord:
 
 
 @dataclass
+class DiscussionRecord:
+    """Record of a post-game table talk reaction."""
+    player_id: str
+    player_model: str
+    role: PlayerRole
+    was_eliminated: bool
+    message: str
+    tone: str
+    reply_to: Optional[str] = None
+
+
+@dataclass
 class GameResult:
-    """Final game results including optional System 1 vs System 2 comparison."""
+    """Final game results including System 1 showdown, discussion, and visual artifacts."""
     word: str
     category: str
     actual_imposters: List[str]
@@ -166,6 +188,7 @@ class GameResult:
     winner: Optional[str] = None
     early_end_reason: Optional[str] = None
     system1_summary: Optional[Dict[str, Any]] = None
+    visual_artifacts: Optional[List[Dict[str, Any]]] = None
 
     def to_event_dict(self) -> Dict[str, Any]:
         return {
@@ -178,6 +201,7 @@ class GameResult:
             "winner": self.winner,
             "early_end_reason": self.early_end_reason,
             "system1_summary": self.system1_summary,
+            "visual_artifacts": self.visual_artifacts or [],
         }
 
 
@@ -186,8 +210,8 @@ EventCallback = Callable[[Dict[str, Any]], Awaitable[None]]
 
 class GameEngine:
     """
-    Main game engine that orchestrates AI player turns, emits all real-time
-    events, persists history, and runs optional System 1 Decisions API analysis.
+    Main game engine orchestrating System 2 players, System 1 Decisions referee,
+    Nano Banana 3 visual storytelling, and post-game table talk.
     """
 
     def __init__(
@@ -196,11 +220,15 @@ class GameEngine:
         openrouter_client: OpenRouterSDKClient,
         visual_mode: bool = False,
         decisions_client: Optional[GeminiDecisionsClient] = None,
+        artist: Optional[NanoBananaArtist] = None,
         history: Optional[GameHistory] = None,
+        game_id: Optional[str] = None,
     ):
+        self.game_id = game_id or (history.game_id if history else str(uuid.uuid4()))
         self.config = config
         self.openrouter = openrouter_client
         self.decisions = decisions_client
+        self.artist = artist
         self.history = history
         self.phase = GamePhase.SETUP
         self.visual_mode = visual_mode
@@ -211,21 +239,16 @@ class GameEngine:
         self.all_clues: List[ClueRecord] = []
         self.sequential_votes: List[SingleVoteRecord] = []
         self.eliminated_players: List[str] = []
+        self.discussion_records: List[DiscussionRecord] = []
         self.system1_evaluations: List[System1ClueEvaluation] = []
+        self.visual_artifacts: List[GeneratedArtwork] = []
         self.system2_latencies_ms: List[int] = []
+        self._art_tasks: List[asyncio.Task] = []
 
         self.event_callback: Optional[EventCallback] = None
         self.game_ended_early = False
         self.early_end_reason: Optional[str] = None
         self._initialized = False
-
-        logger.info(
-            "GameEngine created: %d players, %d imposters, word='%s', system1=%s",
-            config.num_players,
-            config.num_imposters,
-            config.word,
-            bool(decisions_client and decisions_client.enabled and config.enable_system1),
-        )
 
     @property
     def system1_active(self) -> bool:
@@ -235,8 +258,15 @@ class GameEngine:
             and self.decisions.enabled
         )
 
+    @property
+    def visuals_active(self) -> bool:
+        return bool(
+            self.config.enable_visuals
+            and self.artist is not None
+            and self.artist.enabled
+        )
+
     def set_event_callback(self, callback: EventCallback) -> None:
-        """Set async callback for streaming events to API/UI."""
         self.event_callback = callback
 
     async def _emit(self, event: Dict[str, Any]) -> None:
@@ -288,9 +318,12 @@ class GameEngine:
         await self._emit(
             {
                 "type": "game_start",
+                "game_id": self.game_id,
                 "players": players_payload,
                 "system1_enabled": self.system1_active,
                 "system1_model": self.decisions.model if self.system1_active and self.decisions else None,
+                "visuals_enabled": self.visuals_active,
+                "visuals_model": self.artist.active_model if self.visuals_active and self.artist else None,
             }
         )
 
@@ -315,8 +348,7 @@ class GameEngine:
             while len(model_pool) < len(player_ids):
                 model_pool.append(self.config.default_model)
 
-            # Shuffle BEFORE slicing so smaller games (e.g. 6 players) still get
-            # a diverse sample across all configured providers (including Haiku & Qwen)
+            # Shuffle BEFORE slicing so smaller games still span all configured providers
             random.shuffle(model_pool)
             selected_pool = model_pool[: len(player_ids)]
             return dict(zip(player_ids, selected_pool))
@@ -329,11 +361,38 @@ class GameEngine:
 
         return {pid: self.config.default_model for pid in player_ids}
 
+    def _schedule_minds_eye(self, round_num: int) -> None:
+        """Spawn non-blocking Nano Banana 3 generation for the round's clue board."""
+        if not self.visuals_active or self.artist is None:
+            return
+
+        clues_so_far = [c.clue for c in self.all_clues]
+        if not clues_so_far:
+            return
+
+        async def _run() -> None:
+            assert self.artist is not None
+            artwork = await self.artist.generate_minds_eye(
+                game_id=self.game_id,
+                round_num=round_num,
+                category=self.config.category,
+                clues=clues_so_far,
+            )
+            if artwork is not None:
+                self.visual_artifacts.append(artwork)
+                payload = artwork.to_event_dict()
+                if self.history is not None:
+                    try:
+                        self.history.save_visual_artifact(payload)
+                    except Exception as exc:
+                        logger.error("Failed to persist visual_artifact: %s", exc)
+                await self._emit(payload)
+
+        self._art_tasks.append(asyncio.create_task(_run()))
+
     @traceable(name="game_run")
     async def run_game(self) -> GameResult:
-        """
-        Single unified game loop used by both FastAPI SSE streaming and CLI.
-        """
+        """Single unified game loop used by both FastAPI SSE streaming and CLI."""
         await self.initialize_game()
 
         for round_num in range(1, self.config.num_rounds + 1):
@@ -349,22 +408,66 @@ class GameEngine:
             )
 
             await self._execute_clue_round()
-
             await self._emit({"type": "round_end", "round": round_num})
 
             if self.game_ended_early:
-                logger.info("Game ended early during round %d: %s", round_num, self.early_end_reason)
                 break
 
-            win_check = self._check_win_condition()
-            if win_check.game_over:
-                logger.info("Game over after clue round %d: %s", round_num, win_check.reason)
+            # Launch Nano Banana 3 "Imposter's Mind's Eye" in background while next phase runs
+            self._schedule_minds_eye(round_num)
+
+            if self._check_win_condition().game_over:
                 break
 
         if not self.game_ended_early and not self._check_win_condition().game_over:
             self.phase = GamePhase.VOTING
             await self._emit({"type": "voting_start"})
             await self._execute_voting()
+
+        # Post-game popcorn discussion table talk
+        if self.config.enable_discussion and not self.game_ended_early:
+            self.phase = GamePhase.POST_DISCUSSION
+            await self._execute_post_game_discussion()
+
+        # Kick off Case File Poster and wait briefly for in-flight Nano Banana tasks
+        if self.visuals_active and self.artist is not None:
+            actual_imposters = [p.player_id for p in self.players if p.role == PlayerRole.IMPOSTER]
+            win_check = self._check_win_condition()
+
+            async def _run_poster() -> None:
+                assert self.artist is not None
+                poster = await self.artist.generate_case_file_poster(
+                    game_id=self.game_id,
+                    word=self.config.word,
+                    category=self.config.category,
+                    actual_imposters=actual_imposters,
+                    eliminated_players=self.eliminated_players,
+                    clues=[c.clue for c in self.all_clues],
+                    winner=win_check.winner,
+                )
+                if poster is not None:
+                    self.visual_artifacts.append(poster)
+                    payload = poster.to_event_dict()
+                    if self.history is not None:
+                        try:
+                            self.history.save_visual_artifact(payload)
+                        except Exception as exc:
+                            logger.error("Failed to persist poster artifact: %s", exc)
+                    await self._emit(payload)
+
+            self._art_tasks.append(asyncio.create_task(_run_poster()))
+
+        if self._art_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*self._art_tasks, return_exceptions=True),
+                    timeout=35.0,
+                )
+            except asyncio.TimeoutError:
+                logger.warning("Timed out waiting for background artwork tasks")
+                for task in self._art_tasks:
+                    if not task.done():
+                        task.cancel()
 
         self.phase = GamePhase.REVEAL
         result = self._calculate_results()
@@ -419,7 +522,6 @@ class GameEngine:
             )
             self.system2_latencies_ms.append(latency_ms)
 
-            # Validate clue with 1 corrective retry on recoverable violations
             previous_clue_words = [c.clue for c in self.all_clues]
             validation = validate_clue(
                 clue=response.clue,
@@ -482,7 +584,6 @@ class GameEngine:
                     return
                 continue
 
-            # Record valid clue with the actual model that answered (honest fallback attribution)
             clue_record = ClueRecord(
                 round=self.current_round,
                 player_id=player.player_id,
@@ -628,11 +729,6 @@ class GameEngine:
                 valid_targets = [pid for pid in active_player_ids if pid != player.player_id]
 
                 if vote_target not in valid_targets:
-                    logger.warning(
-                        "%s voted for invalid target '%s'; retrying once",
-                        player.player_id,
-                        vote_target,
-                    )
                     correction_messages = messages + [
                         {"role": "assistant", "content": f'{{"vote": "{vote_target}"}}'},
                         {
@@ -752,10 +848,100 @@ class GameEngine:
                     print(f"\nELIMINATED: {eliminated} - {role_reveal} (Votes: {dict(vote_counts)})")
                     pause(2.0)
 
-                win_check = self._check_win_condition()
-                if win_check.game_over:
-                    logger.info("Game over after voting round %d: %s", voting_round, win_check.reason)
+                if self._check_win_condition().game_over:
                     break
+
+    @traceable(name="post_game_discussion")
+    async def _execute_post_game_discussion(self) -> None:
+        """Run a snappy post-game popcorn table-talk round after roles & word are revealed."""
+        actual_imposters = [p.player_id for p in self.players if p.role == PlayerRole.IMPOSTER]
+
+        # Prioritize eliminated players, surviving imposters, and 2 civilians (max 5 speakers)
+        ordered_speakers: List[AIPlayer] = []
+        seen_ids = set()
+        for predicate in (
+            lambda p: p.player_id in self.eliminated_players,
+            lambda p: p.role == PlayerRole.IMPOSTER,
+            lambda p: p.role == PlayerRole.NON_IMPOSTER,
+        ):
+            for p in self.players:
+                if p.player_id not in seen_ids and predicate(p):
+                    ordered_speakers.append(p)
+                    seen_ids.add(p.player_id)
+                if len(ordered_speakers) >= 5:
+                    break
+            if len(ordered_speakers) >= 5:
+                break
+
+        await self._emit({"type": "discussion_start", "total_speakers": len(ordered_speakers)})
+        talk_so_far: List[Dict[str, Any]] = []
+
+        for idx, player in enumerate(ordered_speakers):
+            await self._emit(
+                {
+                    "type": "player_thinking",
+                    "player_id": player.player_id,
+                    "player_model": player.model_name,
+                    "action": "discussion",
+                    "player_index": idx + 1,
+                    "total_players": len(ordered_speakers),
+                }
+            )
+
+            messages = player.build_post_game_discussion_messages(
+                word=self.config.word,
+                actual_imposters=actual_imposters,
+                eliminated_players=self.eliminated_players,
+                all_clues=self._get_clue_dicts(),
+                discussion_so_far=talk_so_far,
+            )
+
+            try:
+                reaction, actual_model, latency_ms = await self._call_player_llm(
+                    player=player,
+                    messages=messages,
+                    response_format=PostGameReaction,
+                    temperature=0.85,
+                    action="discussion",
+                )
+            except Exception as exc:
+                logger.warning("Skipping discussion turn for %s: %s", player.player_id, exc)
+                continue
+
+            self.system2_latencies_ms.append(latency_ms)
+            record = DiscussionRecord(
+                player_id=player.player_id,
+                player_model=actual_model,
+                role=player.role,
+                was_eliminated=player.player_id in self.eliminated_players,
+                message=reaction.message,
+                tone=reaction.tone,
+                reply_to=reaction.reply_to,
+            )
+            self.discussion_records.append(record)
+
+            event_payload = {
+                "type": "discussion",
+                "player_id": player.player_id,
+                "player_model": actual_model,
+                "role": player.role.value,
+                "was_eliminated": record.was_eliminated,
+                "message": reaction.message,
+                "tone": reaction.tone,
+                "reply_to": reaction.reply_to,
+                "latency_ms": latency_ms,
+            }
+            talk_so_far.append(event_payload)
+
+            if self.history is not None:
+                try:
+                    self.history.save_discussion(event_payload)
+                except Exception as exc:
+                    logger.error("Failed to persist discussion: %s", exc)
+
+            await self._emit(event_payload)
+
+        await self._emit({"type": "discussion_end"})
 
     async def _call_player_llm(
         self,
@@ -766,7 +952,6 @@ class GameEngine:
         temperature: float,
         action: str,
     ):
-        """Invoke OpenRouter with fallback and raise clean RuntimeError on failure."""
         try:
             return await self.openrouter.call_with_fallback(
                 messages=messages,
@@ -803,7 +988,6 @@ class GameEngine:
         ]
 
     def _build_system1_summary(self, actual_imposters: List[str]) -> Optional[Dict[str, Any]]:
-        """Summarize System 1 (gemini-decision-1) accuracy and speed vs System 2."""
         if not self.system1_evaluations:
             return None
 
@@ -850,7 +1034,6 @@ class GameEngine:
 
     @traceable(name="calculate_results")
     def _calculate_results(self) -> GameResult:
-        """Determine final game outcome and System 1 vs System 2 metrics."""
         actual_imposters = [
             p.player_id for p in self.players if p.role == PlayerRole.IMPOSTER
         ]
@@ -866,9 +1049,7 @@ class GameEngine:
         if winner is None:
             winner = "civilians" if accuracy == 1.0 else "imposters"
 
-        system1_summary = self._build_system1_summary(actual_imposters)
-
-        result = GameResult(
+        return GameResult(
             word=self.config.word,
             category=self.config.category,
             actual_imposters=actual_imposters,
@@ -879,15 +1060,6 @@ class GameEngine:
             sequential_votes=self.sequential_votes,
             winner=winner,
             early_end_reason=self.early_end_reason,
-            system1_summary=system1_summary,
+            system1_summary=self._build_system1_summary(actual_imposters),
+            visual_artifacts=[a.to_event_dict() for a in self.visual_artifacts],
         )
-
-        logger.info(
-            "Results: word=%s, imposters=%s, eliminated=%s, accuracy=%.1f%%, winner=%s",
-            self.config.word,
-            actual_imposters,
-            all_eliminated,
-            accuracy * 100,
-            winner,
-        )
-        return result

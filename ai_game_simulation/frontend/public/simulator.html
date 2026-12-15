@@ -8,7 +8,7 @@
     <!-- Analytics (only loads on production domains) -->
     <script>
     (function() {
-        var defined_domains = ['imposter.drewburchfield.com', 'imposter-ai-game.fly.dev'];
+        var defined_domains = ['imposter.drewburchfield.com'];
         if (!defined_domains.includes(window.location.hostname)) return;
 
         // PostHog (via proxy)
@@ -35,8 +35,12 @@
     })();
     </script>
 
-    <!-- Chart.js from CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"></script>
+    <!-- Chart.js from CDN with Subresource Integrity -->
+    <script
+        src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.js"
+        integrity="sha384-FcQlsUOd0TJjROrBxhJdUhXTUgNJQxTMcxZe6nHbaEfFL1zjQ+bq/uRoBQxb0KMo"
+        crossorigin="anonymous"
+    ></script>
 
     <style>
         :root {

@@ -226,8 +226,6 @@ def print_results(result, pause_time: float = 1.0):
     pause(pause_time * 2)
 
     # Detection accuracy
-    correctly_identified = set(result.eliminated_players) & set(result.actual_imposters)
-
     accuracy_pct = result.detection_accuracy * 100
     if accuracy_pct == 100:
         color = Colors.SUCCESS

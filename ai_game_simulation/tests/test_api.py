@@ -6,13 +6,15 @@ from fastapi.testclient import TestClient
 
 from src.api import main as api_main
 from src.game_engine.history import init_database
-from tests.test_engine_and_decisions import FakeDecisionsClient, FakeOpenRouterClient
+from tests.test_engine_and_decisions import FakeDecisionsClient, FakeNanoBananaArtist, FakeOpenRouterClient
 
 
 @pytest.fixture
 def test_client(tmp_path, monkeypatch):
     db_path = str(tmp_path / "api_test.db")
+    art_dir = str(tmp_path / "art")
     monkeypatch.setenv("DATABASE_PATH", db_path)
+    monkeypatch.setenv("ART_DIR", art_dir)
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     init_database(db_path)
 
@@ -22,6 +24,7 @@ def test_client(tmp_path, monkeypatch):
     with TestClient(api_main.app) as client:
         api_main.app.state.openrouter_client = FakeOpenRouterClient()
         api_main.app.state.decisions_client = FakeDecisionsClient()
+        api_main.app.state.artist = FakeNanoBananaArtist()
         yield client
 
     api_main.game_sessions.clear()
@@ -155,3 +158,7 @@ def test_static_routes_serve_spa_and_simulator(test_client):
 
     missing_api = test_client.get("/api/does-not-exist")
     assert missing_api.status_code == 404
+
+    # Artwork route blocks unsafe/traversal filenames
+    assert test_client.get("/api/art/..%2Fsecret.png").status_code in (400, 404)
+    assert test_client.get("/api/art/not-valid-name.txt").status_code == 400

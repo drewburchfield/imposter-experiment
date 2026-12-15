@@ -5,8 +5,9 @@ from types import SimpleNamespace
 import pytest
 
 from src.ai.decisions import GeminiDecisionsClient, System1ClueEvaluation
-from src.ai.openrouter_sdk import AVAILABLE_MODELS, is_valid_model_key
-from src.ai.schemas import ClueResponse, PlayerRole, SingleVoteResponse
+from src.ai.nano_banana import GeneratedArtwork, NanoBananaArtist
+from src.ai.openrouter_sdk import AVAILABLE_MODELS, extract_json_object, is_valid_model_key
+from src.ai.schemas import ClueResponse, PlayerRole, PostGameReaction, SingleVoteResponse
 from src.game_engine.engine import GameConfig, GameEngine
 from src.game_engine.history import GameHistory, init_database
 from src.game_engine.player import AIPlayer, GameContext
@@ -74,7 +75,62 @@ class FakeOpenRouterClient:
                 1900,
             )
 
+        if response_format is PostGameReaction:
+            return (
+                PostGameReaction(
+                    message="I cannot believe you fell for my clue in Round 1!",
+                    tone="playful",
+                    reply_to="Player_1",
+                ),
+                "gpt4o-mini",
+                900,
+            )
+
         raise AssertionError(f"Unexpected response_format: {response_format}")
+
+
+class FakeNanoBananaArtist:
+    """Deterministic fake Nano Banana 3 visual artist."""
+
+    enabled = True
+    active_model = "gemini-nano-banana-3"
+    active_backend = "google-genai"
+
+    def __init__(self):
+        self.calls = []
+
+    async def aclose(self):
+        return None
+
+    async def generate_minds_eye(self, *, game_id, round_num, category, clues):
+        self.calls.append(("minds_eye", round_num, clues))
+        return GeneratedArtwork(
+            kind="minds_eye",
+            round_num=round_num,
+            model=self.active_model,
+            backend=self.active_backend,
+            filename=f"{game_id}_round{round_num}.png",
+            image_url=f"/api/art/{game_id}_round{round_num}.png",
+            caption=f"Round {round_num} Mind's Eye",
+            clues_used=list(clues),
+            latency_ms=420,
+        )
+
+    async def generate_case_file_poster(
+        self, *, game_id, word, category, actual_imposters, eliminated_players, clues, winner
+    ):
+        self.calls.append(("case_poster", word))
+        return GeneratedArtwork(
+            kind="case_poster",
+            round_num=None,
+            model=self.active_model,
+            backend=self.active_backend,
+            filename=f"{game_id}_poster.png",
+            image_url=f"/api/art/{game_id}_poster.png",
+            caption=f'Case File Poster: "{word}"',
+            clues_used=list(clues),
+            latency_ms=510,
+        )
 
 
 class FakeDecisionsClient:
@@ -291,6 +347,7 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     # Player_2 repeats Player_1's clue first ("parking"), then succeeds on retry ("cooler")
     openrouter = FakeOpenRouterClient(clue_script=["parking", "parking", "cooler", "umbrella", "towel"])
     decisions = FakeDecisionsClient()
+    artist = FakeNanoBananaArtist()
     config = GameConfig(
         word="beach",
         category="nature",
@@ -299,6 +356,8 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
         num_rounds=1,
         num_voting_rounds=1,
         enable_system1=True,
+        enable_discussion=True,
+        enable_visuals=True,
     )
 
     events = []
@@ -310,6 +369,7 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
         config=config,
         openrouter_client=openrouter,
         decisions_client=decisions,
+        artist=artist,
         history=history,
     )
     engine.set_event_callback(collect)
@@ -323,11 +383,14 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     assert event_types.count("system1_analysis") == 4
     assert event_types.count("vote") == 4
     assert event_types.count("elimination") == 1
+    assert event_types.count("discussion") == 4
+    assert event_types.count("visual_artifact") == 2
     assert result.system1_summary is not None
     assert result.system1_summary["total_output_tokens"] == 0
     assert result.system1_summary["total_calls"] == 4
+    assert result.visual_artifacts and len(result.visual_artifacts) == 2
 
-    # Verify SQLite persistence round-trip actually saved game, actions, and result
+    # Verify SQLite persistence round-trip actually saved game, actions, discussion, visuals, and result
     loaded = GameHistory.load_game("game-test-1", db_path=db_file)
     assert loaded is not None
     assert loaded["game"]["word"] == "beach"
@@ -336,10 +399,25 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     assert action_types.count("clue") == 4
     assert action_types.count("system1_analysis") == 4
     assert action_types.count("vote") == 4
+    assert action_types.count("discussion") == 4
+    assert action_types.count("visual_artifact") == 2
 
     listed = GameHistory.list_games(limit=5, db_path=db_file)
     assert len(listed) == 1
     assert listed[0]["id"] == "game-test-1"
+
+
+def test_extract_json_object_recovers_markdown_fenced_responses():
+    fenced = 'Sure! Here you go:\n```json\n{"clue": "towel", "confidence": 85}\n```'
+    assert extract_json_object(fenced) == '{"clue": "towel", "confidence": 85}'
+
+
+def test_nano_banana_artist_disables_cleanly_without_keys(tmp_path, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.delenv("VIBE_PROXY_URL", raising=False)
+    artist = NanoBananaArtist(art_dir=str(tmp_path))
+    assert artist.enabled is False
 
 
 @pytest.mark.asyncio

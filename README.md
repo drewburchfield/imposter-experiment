@@ -62,11 +62,12 @@ Instead of solving probability with formulas, Monte Carlo runs the experiment th
 Watch independent AI agents play the actual imposter game with real-time observation of their strategic reasoning.
 
 **Key Features:**
-- Multiple System 2 LLM models playing simultaneously (Gemini, GPT-4o Mini, Claude, Qwen)
+- Multiple System 2 LLM models playing simultaneously (OpenRouter or zero-key local Vibe Proxy)
 - **System 1 Referee & Live Suspicion Radar** powered by Google's **Gemini Decisions API** (`gemini-decision-1`): evaluates clue craft (`score`), giveaway risk (`noul`), and calibrated per-player imposter probabilities (`noul` + `choice`) in a single ~200ms forward pass with **zero output tokens**
+- **Nano Banana 3 Visual Storytelling** (`gemini-nano-banana-3`, with local Vibe Proxy `gemini-3.1-flash-image` fallback): paints "The Imposter's Mind's Eye" from public clues alone after each round (showing visually whether civilians leaked the secret word) plus a downloadable Tech-Noir Case File Reveal Poster
+- **Post-Game Popcorn Discussion**: revealed imposters and civilians react, defend their clues, and roast bad reads in a live table-talk round
+- **SQLite Persistence & Replay**: browse and replay past games directly from the UI
 - Real-time event streaming via Server-Sent Events (SSE)
-- Observable "inner monologue" showing AI reasoning
-- CLI and web-based interfaces
 
 <table>
   <tr>
@@ -329,8 +330,13 @@ P(X=2) = P(Yes, Yes, No) + P(Yes, No, Yes) + P(No, Yes, Yes)
 Create `ai_game_simulation/.env`:
 ```
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
+# Or use local Vibe Proxy with zero API keys:
+# LLM_PROVIDER=vibeproxy
+# VIBE_PROXY_URL=http://localhost:8317/v1
+
 GEMINI_API_KEY=your-google-ai-studio-key-optional
 DATABASE_PATH=./data/games.db
+ART_DIR=./data/art
 DEFAULT_MODEL=gemini-3
 LOG_LEVEL=INFO
 ```

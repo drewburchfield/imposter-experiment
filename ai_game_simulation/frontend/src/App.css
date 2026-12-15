@@ -560,3 +560,119 @@ body {
   cursor: not-allowed;
   transform: none;
 }
+
+/* Setup stack, capabilities pills, feature toggles, and Past Games replay panel */
+.setup-stack {
+  width: 100%;
+  max-width: 780px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-2);
+}
+
+.capabilities-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: var(--space-2);
+}
+
+.cap-pill {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--color-border-glass);
+  color: var(--color-text-muted);
+}
+
+.cap-pill.ready {
+  border-color: rgba(6, 255, 165, 0.5);
+  color: #06ffa5;
+  background: rgba(6, 255, 165, 0.08);
+}
+
+.full-width {
+  grid-column: 1 / -1;
+}
+
+.feature-toggles {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--color-border-glass);
+  border-radius: var(--radius-sm);
+}
+
+.recent-games-panel {
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-border-glass);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.recent-games-panel h3 {
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--color-text-secondary);
+  margin-bottom: var(--space-2);
+}
+
+.recent-games-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
+}
+
+.recent-game-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--color-border-glass);
+  color: var(--color-text-primary);
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.recent-game-card:hover {
+  border-color: var(--color-neon-cyan);
+  transform: translateY(-2px);
+}
+
+.recent-game-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.recent-word {
+  font-weight: 700;
+  color: var(--color-neon-cyan);
+}
+
+.recent-cat {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.recent-game-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.76rem;
+  color: var(--color-text-muted);
+}
+
+.recent-acc {
+  color: #06ffa5;
+  font-weight: 600;
+}

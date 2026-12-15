@@ -236,6 +236,48 @@ class GameHistory:
                     ),
                 )
 
+    def save_discussion(self, discussion_event: Dict[str, Any]) -> None:
+        """Record a post-game table talk reaction."""
+        self.add_event("discussion", discussion_event, discussion_event.get("player_id"))
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        None,
+                        discussion_event.get("player_id", "unknown"),
+                        discussion_event.get("player_model", "unknown"),
+                        discussion_event.get("role", "unknown"),
+                        "discussion",
+                        json.dumps(discussion_event),
+                    ),
+                )
+
+    def save_visual_artifact(self, artifact_event: Dict[str, Any]) -> None:
+        """Record a generated Nano Banana 3 visual artifact."""
+        self.add_event("visual_artifact", artifact_event, "nano_banana", artifact_event.get("round"))
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        artifact_event.get("round"),
+                        "nano_banana",
+                        artifact_event.get("model", "gemini-nano-banana-3"),
+                        "visual_artist",
+                        "visual_artifact",
+                        json.dumps(artifact_event),
+                    ),
+                )
+
     def save_game_result(self, result: Dict[str, Any]) -> None:
         """Record final game results and summary analytics."""
         self.add_event("game_end", result)

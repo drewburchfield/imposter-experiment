@@ -47,6 +47,31 @@ export interface System1AnalysisEvent {
   questions_evaluated: number;
 }
 
+export interface VisualArtifactEvent {
+  type: 'visual_artifact';
+  kind: 'minds_eye' | 'case_poster';
+  round: number | null;
+  model: string;
+  backend: string;
+  filename: string;
+  image_url: string;
+  caption: string;
+  clues_used: string[];
+  latency_ms: number;
+}
+
+export interface DiscussionEvent {
+  type: 'discussion';
+  player_id: string;
+  player_model: string;
+  role: string;
+  was_eliminated: boolean;
+  message: string;
+  tone: 'defensive' | 'proud' | 'analytical' | 'playful' | 'shocked';
+  reply_to?: string | null;
+  latency_ms?: number;
+}
+
 export interface System1Summary {
   model: string;
   total_calls: number;
@@ -111,35 +136,53 @@ export interface GameResult {
   winner?: string | null;
   early_end_reason?: string | null;
   system1_summary?: System1Summary | null;
+  visual_artifacts?: VisualArtifactEvent[];
 }
 
 export interface PlayerThinkingEvent {
   type: 'player_thinking';
   player_id: string;
   player_model: string;
-  action: 'clue' | 'vote';
+  action: 'clue' | 'vote' | 'discussion';
   player_index: number;
   total_players: number;
   voting_round?: number;
 }
 
+export interface SavedGameSummary {
+  id: string;
+  word: string;
+  category: string;
+  num_players: number;
+  num_imposters: number;
+  created_at: string;
+  result: GameResult | null;
+}
+
 export type GameEvent =
   | {
       type: 'game_start';
+      game_id?: string;
       players: Player[];
       system1_enabled?: boolean;
       system1_model?: string | null;
+      visuals_enabled?: boolean;
+      visuals_model?: string | null;
     }
   | { type: 'round_start'; round: number; total_rounds: number }
   | PlayerThinkingEvent
   | ClueEvent
   | System1AnalysisEvent
+  | VisualArtifactEvent
   | ValidationErrorEvent
   | { type: 'round_end'; round: number }
   | { type: 'voting_start' }
   | VotingRoundStartEvent
   | VoteEvent
   | EliminationEvent
+  | { type: 'discussion_start'; total_speakers: number }
+  | DiscussionEvent
+  | { type: 'discussion_end' }
   | { type: 'game_complete'; result: GameResult }
   | { type: 'error'; message: string };
 

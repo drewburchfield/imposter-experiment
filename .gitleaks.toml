@@ -1,0 +1,16 @@
+title = "Imposter Experiment Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore generated builds, virtualenvs, and lockfiles"
+paths = [
+  '''ai_game_simulation/frontend/package-lock\.json''',
+  '''ai_game_simulation/frontend/dist/''',
+  '''ai_game_simulation/venv/''',
+  '''\.video-venv/''',
+  '''\.playwright-mcp/''',
+  '''video-assets-v2/''',
+  '''ai_game_simulation/\.env\.example''',
+]

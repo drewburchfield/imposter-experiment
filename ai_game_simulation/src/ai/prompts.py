@@ -247,3 +247,70 @@ Respond with JSON:
   "reasoning": "One sentence explaining your vote",
   "confidence": 75
 }}"""
+
+
+# ============================================
+# POST-GAME POPCORN DISCUSSION PROMPT
+# ============================================
+
+def build_post_game_discussion_prompt(
+    *,
+    player_id: str,
+    role: PlayerRole,
+    word: str,
+    category: str,
+    my_clues: List[str],
+    actual_imposters: List[str],
+    eliminated_players: List[str],
+    all_clues: List[Dict],
+    discussion_so_far: List[Dict],
+) -> str:
+    """Build prompt for lively post-game table talk after the reveal."""
+    was_eliminated = player_id in eliminated_players
+    clues_board = "\n".join(
+        f"R{c['round']} {c['player_id']}: \"{c['clue']}\"" for c in all_clues
+    )
+    my_clues_str = ", ".join(f'"{c}"' for c in my_clues) if my_clues else "(none)"
+
+    if discussion_so_far:
+        talk_lines = "\n".join(
+            f"{d['player_id']} ({d['role']}): \"{d['message']}\"" for d in discussion_so_far
+        )
+    else:
+        talk_lines = "(You are kicking off the post-game reactions!)"
+
+    if role == PlayerRole.IMPOSTER:
+        if was_eliminated:
+            angle = "You were an imposter and got caught! React naturally: admit what gave you away or compliment whoever spotted you."
+        else:
+            angle = "You were an imposter and ESCAPED! React naturally: share how you bluffed your way through or which clue tipped you off."
+    else:
+        if was_eliminated:
+            angle = "You were an innocent civilian who got wrongly voted out! Defend your clues and call out the real imposters."
+        else:
+            angle = "You were a surviving civilian. React to the reveal: point out the clue that cracked the case or what fooled the table."
+
+    return f"""=== POST-GAME TABLE TALK (ROLES & WORD REVEALED) ===
+
+Secret word: "{word}" (category: "{category}")
+Actual imposters: {', '.join(actual_imposters)}
+Eliminated by votes: {', '.join(eliminated_players) if eliminated_players else 'None'}
+Your role: {role.value} | Eliminated: {'YES' if was_eliminated else 'NO'}
+Your clues: {my_clues_str}
+
+Clue board recap:
+{clues_board}
+
+Table talk so far:
+{talk_lines}
+
+{angle}
+
+Write a natural, punchy 1-2 sentence reaction as if chatting around a game table (no stiff essay language).
+
+Respond with JSON:
+{{
+  "message": "Your 1-2 sentence table-talk reaction",
+  "tone": "defensive|proud|analytical|playful|shocked",
+  "reply_to": null
+}}"""

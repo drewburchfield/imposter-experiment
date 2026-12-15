@@ -1366,3 +1366,161 @@
   border-color: var(--color-neon-cyan);
   box-shadow: 0 0 10px rgba(0, 217, 255, 0.35);
 }
+
+/* Post-Game Popcorn Discussion */
+.discussion-panel {
+  margin-top: var(--space-3);
+  padding: 14px 16px;
+  background: rgba(131, 56, 236, 0.07);
+  border: 1px solid rgba(131, 56, 236, 0.4);
+  border-radius: var(--radius-md);
+}
+
+.discussion-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: #c084fc;
+  margin-bottom: 10px;
+}
+
+.discussion-count {
+  font-size: 0.74rem;
+  color: var(--color-text-muted);
+}
+
+.discussion-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.discussion-bubble {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(15, 23, 42, 0.7);
+  border-left: 3px solid var(--color-neon-cyan);
+}
+
+.discussion-bubble.imposter {
+  border-left-color: var(--color-neon-magenta);
+}
+
+.discussion-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  margin-bottom: 4px;
+}
+
+.discussion-author {
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+
+.discussion-model {
+  color: var(--color-text-muted);
+}
+
+.tone-badge {
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--color-neon-cyan);
+}
+
+.elim-tag {
+  font-size: 0.68rem;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 0, 110, 0.18);
+  color: var(--color-neon-magenta);
+}
+
+.discussion-text {
+  font-size: 0.9rem;
+  color: var(--color-text-primary);
+  line-height: 1.45;
+}
+
+/* Nano Banana 3 Mind's Eye Gallery */
+.nano-banana-gallery {
+  margin-top: var(--space-3);
+  padding: 14px 16px;
+  background: rgba(255, 190, 11, 0.05);
+  border: 1px solid rgba(255, 190, 11, 0.35);
+  border-radius: var(--radius-md);
+}
+
+.nb-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.nb-badge {
+  font-family: var(--font-display);
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: rgba(255, 190, 11, 0.18);
+  color: #ffbe0b;
+  border: 1px solid #ffbe0b;
+}
+
+.nb-title {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--color-text-primary);
+}
+
+.nb-sub {
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+}
+
+.nb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+}
+
+.nb-card {
+  margin: 0;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.nb-card img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+}
+
+.nb-card figcaption {
+  padding: 8px 10px;
+}
+
+.nb-caption {
+  font-size: 0.8rem;
+  color: var(--color-text-primary);
+  margin-bottom: 2px;
+}
+
+.nb-meta {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}

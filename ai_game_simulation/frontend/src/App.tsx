@@ -1,7 +1,7 @@
 /**
  * Main App - Imposter Mystery AI Game Observer
- * Real-time observation of System 2 LLM players alongside Google's System 1
- * Gemini Decisions API (gemini-decision-1) referee and live suspicion radar.
+ * Unifies System 2 LLM players, Google's System 1 Gemini Decisions radar,
+ * Nano Banana 3 visual storytelling, post-game table talk, and SQLite replay.
  */
 
 import { useState, useMemo, useEffect, useCallback } from 'react';
@@ -16,7 +16,11 @@ import type {
   VoteEvent,
   EliminationEvent,
   System1AnalysisEvent,
+  VisualArtifactEvent,
+  DiscussionEvent,
+  GameEvent,
   GameResult,
+  SavedGameSummary,
   SelectedHistoryItem,
 } from './types/game';
 import './App.css';
@@ -44,6 +48,17 @@ interface GameSetupConfig {
   voting_rounds: number;
   model_strategy: 'mixed' | 'role-based' | 'single';
   enable_system1: boolean;
+  enable_discussion: boolean;
+  enable_visuals: boolean;
+}
+
+interface ServerStatus {
+  llm_provider: string | null;
+  system1_enabled: boolean;
+  system1_model: string | null;
+  visuals_enabled: boolean;
+  visuals_model: string | null;
+  visuals_backend: string | null;
 }
 
 const WORD_PRESETS = [
@@ -54,13 +69,96 @@ const WORD_PRESETS = [
   { label: 'Chess', word: 'chess', category: 'games' },
 ];
 
+function reconstructEventsFromHistory(record: {
+  game: {
+    id: string;
+    word: string;
+    category: string;
+    model_config?: { players?: Player[]; config?: { num_rounds?: number } };
+    result?: GameResult | null;
+  };
+  actions: Array<{
+    round: number | null;
+    player_id: string;
+    player_model: string;
+    role: string;
+    action_type: string;
+    data: Record<string, unknown>;
+  }>;
+}): GameEvent[] {
+  const rebuilt: GameEvent[] = [];
+  const players = record.game.model_config?.players ?? [];
+  rebuilt.push({
+    type: 'game_start',
+    game_id: record.game.id,
+    players,
+    system1_enabled: record.actions.some((a) => a.action_type === 'system1_analysis'),
+    visuals_enabled: record.actions.some((a) => a.action_type === 'visual_artifact'),
+  });
+
+  let maxRound = 0;
+  let votingStarted = false;
+
+  for (const action of record.actions) {
+    if (action.action_type === 'clue') {
+      const r = action.round ?? 1;
+      if (r > maxRound) {
+        maxRound = r;
+        rebuilt.push({ type: 'round_start', round: r, total_rounds: record.game.result?.total_rounds ?? r });
+      }
+      rebuilt.push({
+        type: 'clue',
+        round: r,
+        player_id: action.player_id,
+        player_model: action.player_model,
+        role: action.role,
+        clue: String(action.data.clue ?? ''),
+        thinking: String(action.data.thinking ?? ''),
+        confidence: Number(action.data.confidence ?? 0),
+        word_hypothesis: action.data.word_hypothesis ? String(action.data.word_hypothesis) : undefined,
+      });
+    } else if (action.action_type === 'system1_analysis') {
+      rebuilt.push(action.data as unknown as System1AnalysisEvent);
+    } else if (action.action_type === 'visual_artifact') {
+      rebuilt.push(action.data as unknown as VisualArtifactEvent);
+    } else if (action.action_type === 'vote') {
+      if (!votingStarted) {
+        votingStarted = true;
+        rebuilt.push({ type: 'voting_start' });
+      }
+      rebuilt.push({
+        type: 'vote',
+        voting_round: Number(action.data.voting_round ?? action.round ?? 1),
+        player_id: action.player_id,
+        player_model: action.player_model,
+        vote: String(action.data.vote ?? ''),
+        thinking: String(action.data.thinking ?? ''),
+        reasoning: String(action.data.reasoning ?? ''),
+        confidence: Number(action.data.confidence ?? 0),
+        votes_so_far: {},
+        total_votes_cast: 0,
+        total_active_players: players.length,
+      });
+    } else if (action.action_type === 'discussion') {
+      rebuilt.push(action.data as unknown as DiscussionEvent);
+    }
+  }
+
+  if (record.game.result) {
+    rebuilt.push({ type: 'game_complete', result: record.game.result });
+  }
+  return rebuilt;
+}
+
 function App() {
   const [gameId, setGameId] = useState<string | null>(null);
+  const [replayEvents, setReplayEvents] = useState<GameEvent[] | null>(null);
+  const [replayMeta, setReplayMeta] = useState<{ word: string; category: string; totalRounds: number } | null>(null);
+  const [recentGames, setRecentGames] = useState<SavedGameSummary[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [showResultsModal, setShowResultsModal] = useState(false);
-  const [serverSystem1Available, setServerSystem1Available] = useState<boolean | null>(null);
-  const [serverSystem1Model, setServerSystem1Model] = useState<string | null>(null);
+  const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
 
   const [config, setConfig] = useState<GameSetupConfig>({
     word: 'beach',
@@ -71,32 +169,44 @@ function App() {
     voting_rounds: 2,
     model_strategy: 'mixed',
     enable_system1: true,
+    enable_discussion: true,
+    enable_visuals: true,
   });
 
-  // Fetch API capabilities (System 1 Gemini Decisions availability) on mount
+  const refreshRecentGames = useCallback(() => {
+    fetch(`${API_BASE_URL}/api/games/list?limit=8`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.games) setRecentGames(data.games);
+      })
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
     fetch(`${API_BASE_URL}/api/status`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
         if (!cancelled && data) {
-          setServerSystem1Available(Boolean(data.system1_enabled));
-          setServerSystem1Model(data.system1_model ?? null);
+          setServerStatus({
+            llm_provider: data.llm_provider ?? null,
+            system1_enabled: Boolean(data.system1_enabled),
+            system1_model: data.system1_model ?? null,
+            visuals_enabled: Boolean(data.visuals_enabled),
+            visuals_model: data.visuals_model ?? null,
+            visuals_backend: data.visuals_backend ?? null,
+          });
         }
       })
-      .catch(() => {
-        if (!cancelled) {
-          setServerSystem1Available(null);
-        }
-      });
+      .catch(() => {});
+    refreshRecentGames();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [refreshRecentGames]);
 
   const maxImposters = Math.min(4, Math.max(1, config.num_players - 2));
 
-  // Keep num_imposters and voting_rounds within valid bounds whenever player/imposter count changes
   useEffect(() => {
     setConfig((prev) => {
       const clampedImposters = Math.max(1, Math.min(prev.num_imposters, Math.min(4, prev.num_players - 2)));
@@ -109,7 +219,7 @@ function App() {
   }, [config.num_players, config.num_imposters]);
 
   const {
-    events,
+    events: liveEvents,
     isPlaying,
     setIsPlaying,
     speed,
@@ -118,12 +228,10 @@ function App() {
     connectionError,
   } = useGameStream(gameId);
 
-  // Unified history selection covering both clues and votes cleanly
+  const events = replayEvents ?? liveEvents;
   const [selectedItem, setSelectedItem] = useState<SelectedHistoryItem>(null);
   const isViewingHistory = selectedItem !== null;
-
-  // Derived gameStarted from active gameId + stream events (never gets stuck on stale events)
-  const gameStarted = gameId !== null;
+  const gameStarted = gameId !== null || replayEvents !== null;
 
   const gameState = useMemo(() => {
     const players: Player[] = [];
@@ -131,16 +239,19 @@ function App() {
     const votes: VoteEvent[] = [];
     const eliminations: EliminationEvent[] = [];
     const system1Analyses: System1AnalysisEvent[] = [];
+    const visualArtifacts: VisualArtifactEvent[] = [];
+    const discussions: DiscussionEvent[] = [];
     let currentRound = 0;
     let currentVotingRound = 0;
     let totalVotingRounds = 0;
     let isVotingPhase = false;
+    let isDiscussionPhase = false;
     let system1Enabled = false;
-    let system1Model: string | null = null;
+    let visualsEnabled = false;
     let thinkingPlayer = null as {
       playerId: string;
       model: string;
-      action: 'clue' | 'vote';
+      action: 'clue' | 'vote' | 'discussion';
       index: number;
       total: number;
     } | null;
@@ -152,14 +263,12 @@ function App() {
           players.length = 0;
           players.push(...event.players);
           system1Enabled = Boolean(event.system1_enabled);
-          system1Model = event.system1_model ?? null;
+          visualsEnabled = Boolean(event.visuals_enabled);
           break;
-
         case 'round_start':
           currentRound = event.round;
           thinkingPlayer = null;
           break;
-
         case 'player_thinking':
           thinkingPlayer = {
             playerId: event.player_id,
@@ -169,42 +278,55 @@ function App() {
             total: event.total_players,
           };
           break;
-
         case 'clue':
           clues.push(event);
           thinkingPlayer = null;
           break;
-
         case 'system1_analysis':
           system1Analyses.push(event);
           break;
-
+        case 'visual_artifact':
+          visualArtifacts.push(event);
+          break;
         case 'voting_start':
           isVotingPhase = true;
           thinkingPlayer = null;
           break;
-
         case 'voting_round_start':
           currentVotingRound = event.voting_round;
           totalVotingRounds = event.total_voting_rounds;
           thinkingPlayer = null;
           break;
-
         case 'vote':
           votes.push(event);
           thinkingPlayer = null;
           break;
-
         case 'elimination':
           eliminations.push(event);
           break;
-
+        case 'discussion_start':
+          isDiscussionPhase = true;
+          thinkingPlayer = null;
+          break;
+        case 'discussion':
+          discussions.push(event);
+          thinkingPlayer = null;
+          break;
+        case 'discussion_end':
+          isDiscussionPhase = false;
+          thinkingPlayer = null;
+          break;
         case 'game_complete':
           result = event.result;
           thinkingPlayer = null;
           break;
       }
     });
+
+    const casePoster =
+      visualArtifacts.find((a) => a.kind === 'case_poster') ??
+      result?.visual_artifacts?.find((a) => a.kind === 'case_poster') ??
+      null;
 
     return {
       players,
@@ -213,26 +335,25 @@ function App() {
       eliminations,
       system1Analyses,
       latestSystem1: system1Analyses[system1Analyses.length - 1] ?? null,
+      visualArtifacts,
+      casePoster,
+      discussions,
       system1Enabled,
-      system1Model,
+      visualsEnabled,
       currentRound,
       currentVotingRound,
       totalVotingRounds,
       isVotingPhase,
+      isDiscussionPhase,
       thinkingPlayer,
       result,
     };
   }, [events]);
 
-  // Flat ordered list of inspectable items (clues followed by votes) for ArrowLeft / ArrowRight
   const inspectableItems = useMemo<Array<{ kind: 'clue' | 'vote'; index: number }>>(() => {
     const items: Array<{ kind: 'clue' | 'vote'; index: number }> = [];
-    for (let i = 0; i < gameState.clues.length; i++) {
-      items.push({ kind: 'clue', index: i });
-    }
-    for (let i = 0; i < gameState.votes.length; i++) {
-      items.push({ kind: 'vote', index: i });
-    }
+    for (let i = 0; i < gameState.clues.length; i++) items.push({ kind: 'clue', index: i });
+    for (let i = 0; i < gameState.votes.length; i++) items.push({ kind: 'vote', index: i });
     return items;
   }, [gameState.clues.length, gameState.votes.length]);
 
@@ -266,14 +387,12 @@ function App() {
           (item) => item.kind === selectedItem.kind && item.index === selectedItem.index
         )
       : inspectableItems.length - 1;
-    const nextPos = Math.max(0, currentPos - 1);
-    setSelectedItem(inspectableItems[nextPos]);
+    setSelectedItem(inspectableItems[Math.max(0, currentPos - 1)]);
     setIsPlaying(false);
   }, [inspectableItems, selectedItem, setIsPlaying]);
 
   const stepNext = useCallback(() => {
-    if (inspectableItems.length === 0) return;
-    if (!selectedItem) return;
+    if (inspectableItems.length === 0 || !selectedItem) return;
     const currentPos = inspectableItems.findIndex(
       (item) => item.kind === selectedItem.kind && item.index === selectedItem.index
     );
@@ -285,10 +404,9 @@ function App() {
     }
   }, [inspectableItems, selectedItem, setIsPlaying]);
 
-  // Track game completion once per game
   const [gameCompletionTracked, setGameCompletionTracked] = useState(false);
   useEffect(() => {
-    if (gameState.result && !gameCompletionTracked) {
+    if (gameState.result && !gameCompletionTracked && !replayEvents) {
       const result = gameState.result;
       track('game_completed', {
         detection_accuracy: result.detection_accuracy,
@@ -301,16 +419,14 @@ function App() {
         system1_used: Boolean(result.system1_summary),
       });
       setGameCompletionTracked(true);
+      refreshRecentGames();
     }
-  }, [gameState.result, gameCompletionTracked, config.num_players, config.num_rounds]);
+  }, [gameState.result, gameCompletionTracked, replayEvents, config.num_players, config.num_rounds, refreshRecentGames]);
 
   useEffect(() => {
-    if (!gameId) {
-      setGameCompletionTracked(false);
-    }
+    if (!gameId) setGameCompletionTracked(false);
   }, [gameId]);
 
-  // Keyboard navigation (active only during gameplay, ignoring interactive inputs/buttons)
   useEffect(() => {
     if (!gameStarted) return;
 
@@ -339,11 +455,8 @@ function App() {
           break;
         case 'Escape':
           e.preventDefault();
-          if (showResultsModal) {
-            setShowResultsModal(false);
-          } else if (isViewingHistory) {
-            handleGoToLive();
-          }
+          if (showResultsModal) setShowResultsModal(false);
+          else if (isViewingHistory) handleGoToLive();
           break;
       }
     };
@@ -354,7 +467,6 @@ function App() {
 
   const startGame = async () => {
     if (isCreating) return;
-
     const word = config.word.trim();
     const category = config.category.trim();
     if (!word || !category) {
@@ -364,25 +476,27 @@ function App() {
 
     setIsCreating(true);
     setCreateError(null);
+    setReplayEvents(null);
+    setReplayMeta(null);
     setSelectedItem(null);
     setShowResultsModal(false);
 
     try {
-      const apiConfig = {
-        word,
-        category,
-        num_players: config.num_players,
-        num_imposters: config.num_imposters,
-        num_rounds: config.num_rounds,
-        num_voting_rounds: config.voting_rounds,
-        model_strategy: config.model_strategy,
-        enable_system1: config.enable_system1,
-      };
-
       const response = await fetch(`${API_BASE_URL}/api/game/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(apiConfig),
+        body: JSON.stringify({
+          word,
+          category,
+          num_players: config.num_players,
+          num_imposters: config.num_imposters,
+          num_rounds: config.num_rounds,
+          num_voting_rounds: config.voting_rounds,
+          model_strategy: config.model_strategy,
+          enable_system1: config.enable_system1,
+          enable_discussion: config.enable_discussion,
+          enable_visuals: config.enable_visuals,
+        }),
       });
 
       const data = await response.json().catch(() => null);
@@ -407,6 +521,7 @@ function App() {
         voting_rounds: config.voting_rounds,
         model_strategy: config.model_strategy,
         system1_enabled: Boolean(data.system1_enabled),
+        visuals_enabled: Boolean(data.visuals_enabled),
       });
     } catch (error) {
       console.error('Failed to create game:', error);
@@ -416,15 +531,44 @@ function App() {
     }
   };
 
+  const openSavedGame = async (savedId: string) => {
+    try {
+      setCreateError(null);
+      const res = await fetch(`${API_BASE_URL}/api/game/${savedId}/history`);
+      if (!res.ok) {
+        setCreateError('Unable to load saved game history.');
+        return;
+      }
+      const record = await res.json();
+      setGameId(null);
+      setSelectedItem(null);
+      setShowResultsModal(false);
+      setReplayMeta({
+        word: record.game.word,
+        category: record.game.category,
+        totalRounds: record.game.result?.total_rounds ?? 1,
+      });
+      setReplayEvents(reconstructEventsFromHistory(record));
+    } catch {
+      setCreateError('Failed to fetch saved game history.');
+    }
+  };
+
   const startNewGame = useCallback(() => {
     setGameId(null);
+    setReplayEvents(null);
+    setReplayMeta(null);
     setSelectedItem(null);
     setShowResultsModal(false);
     setCreateError(null);
+    refreshRecentGames();
     track('new_game_clicked');
-  }, []);
+  }, [refreshRecentGames]);
 
   const bannerError = createError || connectionError;
+  const activeWord = replayMeta?.word ?? config.word;
+  const activeCategory = replayMeta?.category ?? config.category;
+  const activeTotalRounds = replayMeta?.totalRounds ?? config.num_rounds;
 
   const updateNumberField = (
     field: 'num_players' | 'num_imposters' | 'num_rounds' | 'voting_rounds',
@@ -434,8 +578,7 @@ function App() {
   ) => {
     const parsed = Number.parseInt(rawValue, 10);
     if (Number.isNaN(parsed)) return;
-    const clamped = Math.max(min, Math.min(max, parsed));
-    setConfig((prev) => ({ ...prev, [field]: clamped }));
+    setConfig((prev) => ({ ...prev, [field]: Math.max(min, Math.min(max, parsed)) }));
   };
 
   return (
@@ -443,7 +586,7 @@ function App() {
       <header className="app-header">
         <div className="app-header-title">
           <h1>🎭 The Imposter Mystery - AI Observer</h1>
-          <p>System 2 LLM players vs System 1 Gemini Decisions suspicion radar</p>
+          <p>System 2 LLM players, System 1 Gemini Decisions radar &amp; Nano Banana 3 visuals</p>
         </div>
         <div className="header-links">
           <a href="/simulator" className="cta-button" title="Monte Carlo probability simulator">
@@ -480,134 +623,190 @@ function App() {
       )}
 
       {!gameStarted ? (
-        <div className="game-setup">
-          <h2>Game Setup</h2>
+        <div className="setup-stack">
+          <div className="game-setup">
+            <h2>Game Setup</h2>
 
-          <div className="preset-bar">
-            <span className="preset-label">Quick words:</span>
-            {WORD_PRESETS.map((preset) => (
-              <button
-                key={preset.word}
-                type="button"
-                className={`preset-chip ${config.word === preset.word ? 'active' : ''}`}
-                onClick={() => setConfig((prev) => ({ ...prev, word: preset.word, category: preset.category }))}
-              >
-                {preset.label}
-              </button>
-            ))}
-          </div>
-
-          <div className="setup-form">
-            <div className="form-group">
-              <label htmlFor="setup-word">Secret Word:</label>
-              <input
-                id="setup-word"
-                type="text"
-                maxLength={40}
-                value={config.word}
-                onChange={(e) => setConfig({ ...config, word: e.target.value })}
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="setup-category">Category:</label>
-              <input
-                id="setup-category"
-                type="text"
-                maxLength={40}
-                value={config.category}
-                onChange={(e) => setConfig({ ...config, category: e.target.value })}
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="setup-players">Players:</label>
-              <input
-                id="setup-players"
-                type="number"
-                value={config.num_players}
-                onChange={(e) => updateNumberField('num_players', e.target.value, 4, 12)}
-                min={4}
-                max={12}
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="setup-imposters">Imposters:</label>
-              <input
-                id="setup-imposters"
-                type="number"
-                value={config.num_imposters}
-                onChange={(e) => updateNumberField('num_imposters', e.target.value, 1, maxImposters)}
-                min={1}
-                max={maxImposters}
-              />
-              <span className="form-hint">(max: {maxImposters})</span>
-            </div>
-            <div className="form-group">
-              <label htmlFor="setup-rounds">Clue Rounds:</label>
-              <input
-                id="setup-rounds"
-                type="number"
-                value={config.num_rounds}
-                onChange={(e) => updateNumberField('num_rounds', e.target.value, 1, 5)}
-                min={1}
-                max={5}
-              />
-            </div>
-            <div className="form-group">
-              <label htmlFor="setup-voting-rounds">Voting Rounds:</label>
-              <input
-                id="setup-voting-rounds"
-                type="number"
-                value={config.voting_rounds}
-                onChange={(e) =>
-                  updateNumberField('voting_rounds', e.target.value, 1, config.num_imposters)
-                }
-                min={1}
-                max={config.num_imposters}
-              />
-              <span className="form-hint">(max: {config.num_imposters})</span>
-            </div>
-            <div className="form-group">
-              <label htmlFor="setup-strategy">Model Mix:</label>
-              <select
-                id="setup-strategy"
-                value={config.model_strategy}
-                onChange={(e) =>
-                  setConfig({
-                    ...config,
-                    model_strategy: e.target.value as GameSetupConfig['model_strategy'],
-                  })
-                }
-              >
-                <option value="mixed">Mixed Providers (Gemini, GPT-4o Mini, Claude, Qwen)</option>
-                <option value="role-based">Role-Based (Claude Imposters vs GPT-4o Mini)</option>
-                <option value="single">Single Model (All Gemini 3 Flash)</option>
-              </select>
-            </div>
-            <div className="form-group system1-toggle-group">
-              <label htmlFor="setup-system1">System 1 Radar:</label>
-              <label className="checkbox-inline">
-                <input
-                  id="setup-system1"
-                  type="checkbox"
-                  checked={config.enable_system1}
-                  onChange={(e) => setConfig({ ...config, enable_system1: e.target.checked })}
-                />
-                <span>
-                  Google Decisions API ({serverSystem1Model || 'gemini-decision-1'})
-                  {serverSystem1Available === false && (
-                    <span className="system1-status-muted"> (set GEMINI_API_KEY on server)</span>
-                  )}
-                  {serverSystem1Available === true && (
-                    <span className="system1-status-ready"> (ready, 0 output tokens)</span>
-                  )}
+            {serverStatus && (
+              <div className="capabilities-bar">
+                <span className="cap-pill">
+                  Players: {serverStatus.llm_provider || 'unconfigured'}
                 </span>
-              </label>
+                <span className={`cap-pill ${serverStatus.system1_enabled ? 'ready' : ''}`}>
+                  System 1: {serverStatus.system1_enabled ? serverStatus.system1_model : 'off'}
+                </span>
+                <span className={`cap-pill ${serverStatus.visuals_enabled ? 'ready' : ''}`}>
+                  Visuals: {serverStatus.visuals_enabled ? serverStatus.visuals_model : 'off'}
+                </span>
+              </div>
+            )}
+
+            <div className="preset-bar">
+              <span className="preset-label">Quick words:</span>
+              {WORD_PRESETS.map((preset) => (
+                <button
+                  key={preset.word}
+                  type="button"
+                  className={`preset-chip ${config.word === preset.word ? 'active' : ''}`}
+                  onClick={() => setConfig((prev) => ({ ...prev, word: preset.word, category: preset.category }))}
+                >
+                  {preset.label}
+                </button>
+              ))}
             </div>
 
-            <button onClick={startGame} className="start-btn" disabled={isCreating}>
-              {isCreating ? 'Creating Game...' : 'Start AI Game'}
-            </button>
+            <div className="setup-form">
+              <div className="form-group">
+                <label htmlFor="setup-word">Secret Word:</label>
+                <input
+                  id="setup-word"
+                  type="text"
+                  maxLength={40}
+                  value={config.word}
+                  onChange={(e) => setConfig({ ...config, word: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="setup-category">Category:</label>
+                <input
+                  id="setup-category"
+                  type="text"
+                  maxLength={40}
+                  value={config.category}
+                  onChange={(e) => setConfig({ ...config, category: e.target.value })}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="setup-players">Players:</label>
+                <input
+                  id="setup-players"
+                  type="number"
+                  value={config.num_players}
+                  onChange={(e) => updateNumberField('num_players', e.target.value, 4, 12)}
+                  min={4}
+                  max={12}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="setup-imposters">Imposters:</label>
+                <input
+                  id="setup-imposters"
+                  type="number"
+                  value={config.num_imposters}
+                  onChange={(e) => updateNumberField('num_imposters', e.target.value, 1, maxImposters)}
+                  min={1}
+                  max={maxImposters}
+                />
+                <span className="form-hint">(max: {maxImposters})</span>
+              </div>
+              <div className="form-group">
+                <label htmlFor="setup-rounds">Clue Rounds:</label>
+                <input
+                  id="setup-rounds"
+                  type="number"
+                  value={config.num_rounds}
+                  onChange={(e) => updateNumberField('num_rounds', e.target.value, 1, 5)}
+                  min={1}
+                  max={5}
+                />
+              </div>
+              <div className="form-group">
+                <label htmlFor="setup-voting-rounds">Voting Rounds:</label>
+                <input
+                  id="setup-voting-rounds"
+                  type="number"
+                  value={config.voting_rounds}
+                  onChange={(e) =>
+                    updateNumberField('voting_rounds', e.target.value, 1, config.num_imposters)
+                  }
+                  min={1}
+                  max={config.num_imposters}
+                />
+                <span className="form-hint">(max: {config.num_imposters})</span>
+              </div>
+              <div className="form-group full-width">
+                <label htmlFor="setup-strategy">Model Mix:</label>
+                <select
+                  id="setup-strategy"
+                  value={config.model_strategy}
+                  onChange={(e) =>
+                    setConfig({
+                      ...config,
+                      model_strategy: e.target.value as GameSetupConfig['model_strategy'],
+                    })
+                  }
+                >
+                  <option value="mixed">Mixed Providers (Gemini, GPT, Claude, Qwen/GLM)</option>
+                  <option value="role-based">Role-Based (Claude Imposters vs GPT Civilians)</option>
+                  <option value="single">Single Model (All Gemini 3 Flash)</option>
+                </select>
+              </div>
+
+              <div className="feature-toggles full-width">
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={config.enable_system1}
+                    onChange={(e) => setConfig({ ...config, enable_system1: e.target.checked })}
+                  />
+                  <span>
+                    ⚡ System 1 Suspicion Radar ({serverStatus?.system1_model || 'gemini-decision-1'})
+                  </span>
+                </label>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={config.enable_visuals}
+                    onChange={(e) => setConfig({ ...config, enable_visuals: e.target.checked })}
+                  />
+                  <span>
+                    🎨 Nano Banana 3 Visuals ({serverStatus?.visuals_model || 'gemini-nano-banana-3'})
+                  </span>
+                </label>
+                <label className="checkbox-inline">
+                  <input
+                    type="checkbox"
+                    checked={config.enable_discussion}
+                    onChange={(e) => setConfig({ ...config, enable_discussion: e.target.checked })}
+                  />
+                  <span>💬 Post-Game Popcorn Discussion</span>
+                </label>
+              </div>
+
+              <button onClick={startGame} className="start-btn" disabled={isCreating}>
+                {isCreating ? 'Creating Game...' : 'Start AI Game'}
+              </button>
+            </div>
           </div>
+
+          {recentGames.length > 0 && (
+            <div className="recent-games-panel">
+              <h3>📜 Past Games (Replay)</h3>
+              <div className="recent-games-list">
+                {recentGames.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    className="recent-game-card"
+                    onClick={() => openSavedGame(g.id)}
+                  >
+                    <div className="recent-game-top">
+                      <span className="recent-word">&ldquo;{g.word}&rdquo;</span>
+                      <span className="recent-cat">{g.category}</span>
+                    </div>
+                    <div className="recent-game-meta">
+                      <span>{g.num_players}p · {g.num_imposters} imp</span>
+                      {g.result && (
+                        <span className="recent-acc">
+                          {Math.round(g.result.detection_accuracy * 100)}% caught
+                        </span>
+                      )}
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -615,7 +814,7 @@ function App() {
             isPlaying={isPlaying}
             speed={speed}
             currentRound={gameState.currentRound}
-            totalRounds={config.num_rounds}
+            totalRounds={activeTotalRounds}
             onTogglePlay={() => {
               togglePlay();
               track('playback_toggled', { action: isPlaying ? 'pause' : 'play' });
@@ -641,15 +840,18 @@ function App() {
             latestSystem1={gameState.latestSystem1}
             system1Analyses={gameState.system1Analyses}
             system1Enabled={gameState.system1Enabled}
+            visualArtifacts={gameState.visualArtifacts}
+            discussions={gameState.discussions}
             isVotingPhase={gameState.isVotingPhase}
+            isDiscussionPhase={gameState.isDiscussionPhase}
             currentVotingRound={gameState.currentVotingRound}
             totalVotingRounds={gameState.totalVotingRounds}
             thinkingPlayer={gameState.thinkingPlayer}
             players={gameState.players}
             currentRound={gameState.currentRound}
-            totalRounds={config.num_rounds}
-            word={config.word}
-            category={config.category}
+            totalRounds={activeTotalRounds}
+            word={activeWord}
+            category={activeCategory}
             selectedItem={selectedItem}
             isViewingHistory={isViewingHistory}
             onSelectClue={selectClue}
@@ -671,8 +873,9 @@ function App() {
                   eliminated={gameState.result.eliminated_players}
                   players={gameState.players}
                   detectionAccuracy={gameState.result.detection_accuracy}
-                  word={config.word}
+                  word={activeWord}
                   system1Summary={gameState.result.system1_summary ?? null}
+                  casePoster={gameState.casePoster}
                 />
                 <div className="modal-actions">
                   <button className="modal-new-game-btn" onClick={startNewGame}>

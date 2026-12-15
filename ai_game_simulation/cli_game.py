@@ -20,10 +20,10 @@ repo_dir = Path(__file__).parent
 if str(repo_dir) not in sys.path:
     sys.path.insert(0, str(repo_dir))
 
-from src.ai.decisions import GeminiDecisionsClient
-from src.ai.openrouter_sdk import AVAILABLE_MODELS, OpenRouterSDKClient
-from src.game_engine.engine import GameConfig, GameEngine
-from src.utils.cli_display import print_game_setup, print_results as display_final_results
+from src.ai.decisions import GeminiDecisionsClient  # noqa: E402
+from src.ai.openrouter_sdk import AVAILABLE_MODELS, OpenRouterSDKClient  # noqa: E402
+from src.game_engine.engine import GameConfig, GameEngine  # noqa: E402
+from src.utils.cli_display import print_game_setup, print_results as display_final_results  # noqa: E402
 
 logging.basicConfig(level=logging.WARNING, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)

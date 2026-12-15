@@ -9,8 +9,18 @@ services:
       - "8080:8080"
     env_file:
       - ./ai_game_simulation/.env
+    environment:
+      - DATABASE_PATH=/app/data/games.db
+      - ART_DIR=/app/data/art
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - imposter_data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
 
 volumes:
   imposter_data:

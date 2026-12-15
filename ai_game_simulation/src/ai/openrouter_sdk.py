@@ -1,28 +1,57 @@
 """
-OpenRouter client using official OpenAI SDK.
-Handles structured outputs, model fallback, and LangSmith tracing.
+LLM client using the official OpenAI SDK.
+Supports both OpenRouter (production) and local Vibe Proxy (zero-key local/Bigbot testing),
+with structured JSON output, fenced-JSON recovery, model fallback, and LangSmith tracing.
 """
 
 import asyncio
 import logging
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple, Type
 
 from langsmith import traceable, wrappers
 from openai import AsyncOpenAI
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 
+# Map short model keys to live Vibe Proxy model IDs for zero-key testing
+VIBE_PROXY_MODEL_MAP = {
+    "gemini-2.0": "gemini-3.5-flash-lite",
+    "gemini-3": "gemini-3-flash",
+    "gemini-2.5": "gemini-3.8-flash-tiered",
+    "gpt4o-mini": "gpt-6-luna",
+    "gpt4o": "gpt-6-sol",
+    "haiku": "claude-haiku-4-5-20251001",
+    "sonnet": "claude-sonnet-5-5",
+    "qwen-coder": "glm-5.2",
+    "qwen-32b": "glm-5",
+    "mistral-large": "glm-5.1",
+    "mistral-7b": "glm-4.7",
+    "phi-4": "gpt-5.6-luna",
+    "grok": "grok-3-mini",
+    "deepseek": "glm-5.2",
+}
+
 
 class NonRetryableLLMError(RuntimeError):
-    """Raised on authentication or configuration errors that fallback cannot fix."""
+    """Raised on authentication or billing errors that fallback cannot fix."""
+
+
+def extract_json_object(text: str) -> str:
+    """Strip markdown code fences and surrounding prose to recover a JSON object."""
+    cleaned = text.strip()
+    cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned)
+    match = re.search(r"\{.*\}", cleaned, re.DOTALL)
+    return match.group(0).strip() if match else cleaned.strip()
 
 
 class OpenRouterSDKClient:
     """
-    OpenRouter client using OpenAI SDK for structured JSON outputs.
+    Async OpenAI-SDK client targeting either OpenRouter or local Vibe Proxy.
     """
 
     def __init__(
@@ -31,27 +60,64 @@ class OpenRouterSDKClient:
         default_model: str = "google/gemini-3-flash-preview",
         max_concurrent: int = 20,
         timeout: float = 45.0,
+        base_url: Optional[str] = None,
+        provider: Optional[str] = None,
     ):
-        self.api_key = api_key or os.getenv("OPENROUTER_API_KEY")
-        if not self.api_key:
-            raise ValueError("OPENROUTER_API_KEY not found")
+        vibe_url = (os.getenv("VIBE_PROXY_URL") or "").rstrip("/")
+        env_provider = (provider or os.getenv("LLM_PROVIDER") or "").lower().strip()
 
+        if env_provider == "vibeproxy" or (not env_provider and base_url and "8317" in base_url):
+            self.provider = "vibeproxy"
+            resolved_base_url = (base_url or vibe_url or "http://localhost:8317/v1").rstrip("/")
+            resolved_key = api_key or "vibe-proxy"
+        elif env_provider == "openrouter" or api_key or os.getenv("OPENROUTER_API_KEY"):
+            self.provider = "openrouter"
+            resolved_base_url = (base_url or "https://openrouter.ai/api/v1").rstrip("/")
+            resolved_key = api_key or os.getenv("OPENROUTER_API_KEY")
+            if not resolved_key:
+                raise ValueError("OPENROUTER_API_KEY not found")
+        elif vibe_url:
+            self.provider = "vibeproxy"
+            resolved_base_url = vibe_url
+            resolved_key = "vibe-proxy"
+        else:
+            raise ValueError("OPENROUTER_API_KEY not found (or set VIBE_PROXY_URL for local proxy)")
+
+        self.api_key = resolved_key
+        self.base_url = resolved_base_url
         self.default_model = default_model
 
-        self._base_client = AsyncOpenAI(
-            base_url="https://openrouter.ai/api/v1",
-            api_key=self.api_key,
-            default_headers={
+        default_headers = (
+            {
                 "HTTP-Referer": "https://imposter.drewburchfield.com",
                 "X-Title": "Imposter Mystery AI Game",
-            },
+            }
+            if self.provider == "openrouter"
+            else {}
+        )
+
+        self._base_client = AsyncOpenAI(
+            base_url=resolved_base_url,
+            api_key=resolved_key,
+            default_headers=default_headers,
             timeout=timeout,
         )
-        logger.info("OpenRouter SDK client initialized with %.0fs timeout", timeout)
+        logger.info(
+            "LLM client initialized (provider=%s, base_url=%s, timeout=%.0fs)",
+            self.provider,
+            resolved_base_url,
+            timeout,
+        )
 
-        # Wrap client with LangSmith for observability (no-op when tracing disabled)
         self.client = wrappers.wrap_openai(self._base_client)
         self.semaphore = asyncio.Semaphore(max_concurrent)
+
+    def resolve_model_id(self, model_key_or_id: str) -> str:
+        """Resolve a short model key to the active provider's model ID."""
+        key = get_model_key(model_key_or_id)
+        if self.provider == "vibeproxy":
+            return VIBE_PROXY_MODEL_MAP.get(key, key)
+        return get_model_id(key)
 
     async def aclose(self) -> None:
         """Close the underlying AsyncOpenAI httpx connection pool."""
@@ -68,41 +134,60 @@ class OpenRouterSDKClient:
         max_retries: int = 2,
     ) -> Any:
         """
-        Make a single structured API call using OpenAI SDK with retry logic.
+        Make a single structured API call with retry + markdown-fenced JSON recovery.
         """
         async with self.semaphore:
             model = model or self.default_model
-            logger.info("📤 SDK Call: %s", model)
+            logger.info("📤 LLM Call (%s): %s", self.provider, model)
 
             last_error: Optional[Exception] = None
             for attempt in range(max_retries):
                 try:
-                    completion = await self.client.beta.chat.completions.parse(
-                        model=model,
-                        messages=messages,
-                        temperature=temperature,
-                        max_tokens=max_tokens,
-                        response_format=response_format if response_format else None,
-                    )
-
-                    if not completion.choices:
-                        raise ValueError(f"Empty choices returned by model {model}")
-
-                    message = completion.choices[0].message
-                    if response_format:
-                        result = message.parsed
-                        if result is None:
+                    if response_format is not None:
+                        try:
+                            completion = await self.client.beta.chat.completions.parse(
+                                model=model,
+                                messages=messages,
+                                temperature=temperature,
+                                max_tokens=max_tokens,
+                                response_format=response_format,
+                            )
+                            if not completion.choices:
+                                raise ValueError(f"Empty choices returned by model {model}")
+                            message = completion.choices[0].message
+                            if message.parsed is not None:
+                                return message.parsed
+                            if message.content:
+                                return response_format.model_validate_json(
+                                    extract_json_object(message.content)
+                                )
                             refusal = getattr(message, "refusal", None)
                             raise ValueError(
                                 f"Model {model} returned unparsed response"
                                 + (f" (refusal: {refusal})" if refusal else "")
                             )
-                        logger.info("📥 ✅ Success (%s): %s", model, type(result).__name__)
-                        return result
+                        except ValidationError:
+                            # Some providers (e.g., Anthropic via proxy) wrap JSON in ```json fences
+                            raw_completion = await self.client.chat.completions.create(
+                                model=model,
+                                messages=messages,
+                                temperature=temperature,
+                                max_tokens=max_tokens,
+                            )
+                            if not raw_completion.choices:
+                                raise ValueError(f"Empty choices returned by model {model}")
+                            raw_text = raw_completion.choices[0].message.content or ""
+                            return response_format.model_validate_json(extract_json_object(raw_text))
 
-                    content = message.content or ""
-                    logger.info("📥 ✅ Success (%s): %d chars", model, len(content))
-                    return {"content": content}
+                    completion = await self.client.chat.completions.create(
+                        model=model,
+                        messages=messages,
+                        temperature=temperature,
+                        max_tokens=max_tokens,
+                    )
+                    if not completion.choices:
+                        raise ValueError(f"Empty choices returned by model {model}")
+                    return {"content": completion.choices[0].message.content or ""}
 
                 except Exception as exc:
                     last_error = exc
@@ -122,15 +207,12 @@ class OpenRouterSDKClient:
                         logger.error("📥 ❌ Non-retryable auth/billing error: %s", exc)
                         raise NonRetryableLLMError(str(exc)) from exc
 
-                    if "not a valid model" in error_str:
-                        logger.error("📥 ❌ Invalid model ID %s: %s", model, exc)
+                    if "not a valid model" in error_str or "not_found_error" in error_str:
                         raise
 
                     if attempt < max_retries - 1:
-                        backoff = 2 ** attempt
-                        await asyncio.sleep(backoff)
+                        await asyncio.sleep(2 ** attempt)
 
-            logger.error("📥 ❌ All %d attempts failed for %s: %s", max_retries, model, last_error)
             assert last_error is not None
             raise last_error
 
@@ -149,8 +231,7 @@ class OpenRouterSDKClient:
         Make API call with model fallback for resilience.
 
         Returns:
-            Tuple of (parsed_response, actual_model_key, latency_ms) so callers
-            can attribute the response accurately if fallback was used.
+            Tuple of (parsed_response, actual_model_key, latency_ms)
         """
         primary_key = get_model_key(model)
         models_to_try = [primary_key]
@@ -161,9 +242,9 @@ class OpenRouterSDKClient:
 
         last_error: Optional[Exception] = None
         for idx, current_key in enumerate(models_to_try):
-            model_id = get_model_id(current_key)
+            model_id = self.resolve_model_id(current_key)
             if idx > 0:
-                logger.warning("🔄 Trying fallback model %d: %s", idx, current_key)
+                logger.warning("🔄 Trying fallback model %d: %s (%s)", idx, current_key, model_id)
 
             start = time.perf_counter()
             try:
@@ -176,8 +257,6 @@ class OpenRouterSDKClient:
                     max_retries=max_retries,
                 )
                 latency_ms = int((time.perf_counter() - start) * 1000)
-                if idx > 0:
-                    logger.info("✅ Fallback model %s succeeded in %dms", current_key, latency_ms)
                 return result, current_key, latency_ms
             except NonRetryableLLMError:
                 raise
@@ -192,9 +271,8 @@ class OpenRouterSDKClient:
         ) from last_error
 
 
-# Model registry - Top performers from comprehensive 30-model testing
+# Model registry - Top performers from model testing
 AVAILABLE_MODELS = {
-    # GOOGLE - Ultra-fast Gemini models (1.3-2.3s)
     "gemini-2.0": {
         "id": "google/gemini-2.0-flash-001",
         "name": "Gemini 2.0 Flash",
@@ -216,7 +294,6 @@ AVAILABLE_MODELS = {
         "creativity": 100,
         "provider": "Google",
     },
-    # OPENAI - Premium quality (2.6-3.6s)
     "gpt4o-mini": {
         "id": "openai/gpt-4o-mini",
         "name": "GPT-4o Mini",
@@ -231,7 +308,6 @@ AVAILABLE_MODELS = {
         "creativity": 100,
         "provider": "OpenAI",
     },
-    # ANTHROPIC - Best strategic reasoning (3.4-5.3s)
     "haiku": {
         "id": "anthropic/claude-3.5-haiku",
         "name": "Claude 3.5 Haiku",
@@ -246,7 +322,6 @@ AVAILABLE_MODELS = {
         "creativity": 91,
         "provider": "Anthropic",
     },
-    # QWEN (Open Source) - Good balance (4.2-9.5s)
     "qwen-coder": {
         "id": "qwen/qwen3-coder",
         "name": "Qwen3 Coder",
@@ -261,7 +336,6 @@ AVAILABLE_MODELS = {
         "creativity": 79,
         "provider": "Qwen",
     },
-    # MISTRAL (Open Source) - Reliable (7-9.4s)
     "mistral-large": {
         "id": "mistralai/mistral-large",
         "name": "Mistral Large",
@@ -276,7 +350,6 @@ AVAILABLE_MODELS = {
         "creativity": 79,
         "provider": "Mistral",
     },
-    # ALTERNATIVES - Specialized models
     "phi-4": {
         "id": "microsoft/phi-4",
         "name": "Microsoft Phi-4",
@@ -300,7 +373,6 @@ AVAILABLE_MODELS = {
     },
 }
 
-# Fallback chain for resilience - fast -> reliable -> premium
 MODEL_FALLBACK_CHAIN = [
     "gemini-2.0",
     "gpt4o-mini",
@@ -316,11 +388,14 @@ def is_valid_model_key(model_key: str) -> bool:
 
 
 def get_model_key(model_or_id: str) -> str:
-    """Resolve an OpenRouter model ID back to its short key when known."""
+    """Resolve an OpenRouter or Vibe Proxy model ID back to its short key when known."""
     if model_or_id in AVAILABLE_MODELS:
         return model_or_id
     for key, info in AVAILABLE_MODELS.items():
         if info["id"] == model_or_id:
+            return key
+    for key, vp_id in VIBE_PROXY_MODEL_MAP.items():
+        if vp_id == model_or_id:
             return key
     return model_or_id
 

@@ -43,7 +43,12 @@ function createInitialState(gameId: string | null): StreamSessionState {
 }
 
 function isContentEvent(event: GameEvent): boolean {
-  return event.type === 'clue' || event.type === 'vote' || event.type === 'elimination';
+  return (
+    event.type === 'clue' ||
+    event.type === 'vote' ||
+    event.type === 'elimination' ||
+    event.type === 'discussion'
+  );
 }
 
 export function useGameStream(gameId: string | null): UseGameStreamResult {
@@ -169,9 +174,11 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
       delay = Math.max(0, lastContentDisplayTimeRef.current + 3500 / speed - now);
     } else if (nextEvent.type === 'elimination') {
       delay = Math.max(0, lastContentDisplayTimeRef.current + 3000 / speed - now);
+    } else if (nextEvent.type === 'discussion') {
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 2800 / speed - now);
     } else if (nextEvent.type === 'game_complete') {
       delay = Math.max(0, lastContentDisplayTimeRef.current + 2000 / speed - now);
-    } else if (nextEvent.type === 'system1_analysis') {
+    } else if (nextEvent.type === 'system1_analysis' || nextEvent.type === 'visual_artifact') {
       delay = 40;
     } else {
       delay = 50;

@@ -9,9 +9,12 @@ import type {
   VoteEvent,
   EliminationEvent,
   System1AnalysisEvent,
+  VisualArtifactEvent,
+  DiscussionEvent,
   Player,
   SelectedHistoryItem,
 } from '../types/game';
+import { API_BASE_URL } from '../config/api';
 import './TheaterStage.css';
 
 interface TheaterStageProps {
@@ -23,13 +26,16 @@ interface TheaterStageProps {
   latestSystem1: System1AnalysisEvent | null;
   system1Analyses: System1AnalysisEvent[];
   system1Enabled: boolean;
+  visualArtifacts: VisualArtifactEvent[];
+  discussions: DiscussionEvent[];
   isVotingPhase: boolean;
+  isDiscussionPhase: boolean;
   currentVotingRound: number;
   totalVotingRounds: number;
   thinkingPlayer: {
     playerId: string;
     model: string;
-    action: 'clue' | 'vote';
+    action: 'clue' | 'vote' | 'discussion';
     index: number;
     total: number;
   } | null;
@@ -61,7 +67,10 @@ export const TheaterStage: React.FC<TheaterStageProps> = ({
   latestSystem1,
   system1Analyses,
   system1Enabled,
+  visualArtifacts,
+  discussions,
   isVotingPhase,
+  isDiscussionPhase,
   currentVotingRound,
   totalVotingRounds,
   thinkingPlayer,
@@ -147,6 +156,28 @@ export const TheaterStage: React.FC<TheaterStageProps> = ({
           <button className="stage-results-btn" onClick={onShowResults}>
             🏆 Reveal Imposters &amp; Showdown
           </button>
+        </div>
+      );
+    }
+
+    if (isDiscussionPhase && !isViewingHistory) {
+      return (
+        <div className="waiting-state">
+          <div className="waiting-icon pulse">💬</div>
+          <div className="waiting-title">Post-Game Table Talk</div>
+          {thinkingPlayer && thinkingPlayer.action === 'discussion' ? (
+            <div className="thinking-player-spotlight">
+              <div className="thinking-player-info">
+                <span className="thinking-player-name">{thinkingPlayer.playerId}</span>
+                <span className="thinking-player-model">({thinkingPlayer.model})</span>
+              </div>
+              <div className="thinking-progress">
+                reacting to the reveal... ({thinkingPlayer.index} of {thinkingPlayer.total})
+              </div>
+            </div>
+          ) : (
+            <div className="waiting-subtitle">Players are reacting to the reveal...</div>
+          )}
         </div>
       );
     }
@@ -372,6 +403,63 @@ export const TheaterStage: React.FC<TheaterStageProps> = ({
         )}
 
         {renderSpotlight()}
+
+        {/* Post-Game Popcorn Discussion */}
+        {discussions.length > 0 && (
+          <div className="discussion-panel">
+            <div className="discussion-header">
+              <span>💬 Post-Game Table Talk</span>
+              <span className="discussion-count">{discussions.length} reactions</span>
+            </div>
+            <div className="discussion-feed">
+              {discussions.map((d, idx) => (
+                <div key={`${d.player_id}-${idx}`} className={`discussion-bubble ${d.role}`}>
+                  <div className="discussion-meta">
+                    <span className="discussion-author">
+                      {d.role === 'imposter' ? '🎭' : '✓'} {d.player_id}
+                    </span>
+                    <span className="discussion-model">{d.player_model}</span>
+                    <span className={`tone-badge tone-${d.tone}`}>{d.tone}</span>
+                    {d.was_eliminated && <span className="elim-tag">Eliminated</span>}
+                  </div>
+                  <div className="discussion-text">&ldquo;{d.message}&rdquo;</div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Nano Banana 3 Visual Storytelling ("The Imposter's Mind's Eye") */}
+        {visualArtifacts.length > 0 && (
+          <div className="nano-banana-gallery">
+            <div className="nb-header">
+              <span className="nb-badge">🎨 NANO BANANA 3</span>
+              <span className="nb-title">The Imposter&apos;s Mind&apos;s Eye</span>
+              <span className="nb-sub">
+                Painted from clues alone (never sees the secret word)
+              </span>
+            </div>
+            <div className="nb-grid">
+              {visualArtifacts
+                .filter((a) => a.kind === 'minds_eye')
+                .map((art) => (
+                  <figure key={art.filename} className="nb-card">
+                    <img
+                      src={`${API_BASE_URL}${art.image_url}`}
+                      alt={art.caption}
+                      loading="lazy"
+                    />
+                    <figcaption>
+                      <div className="nb-caption">{art.caption}</div>
+                      <div className="nb-meta">
+                        {art.model} · {(art.latency_ms / 1000).toFixed(1)}s
+                      </div>
+                    </figcaption>
+                  </figure>
+                ))}
+            </div>
+          </div>
+        )}
 
         {/* System 1 Live Suspicion Radar powered by Google Gemini Decisions API */}
         {activeSystem1 ? (

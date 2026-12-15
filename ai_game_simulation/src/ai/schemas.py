@@ -4,7 +4,7 @@ All AI players return JSON matching these schemas.
 """
 
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 from pydantic import BaseModel, Field
 
 
@@ -64,4 +64,22 @@ class SingleVoteResponse(BaseModel):
         description="Confidence in this vote (0-100)",
         ge=0,
         le=100,
+    )
+
+
+class PostGameReaction(BaseModel):
+    """
+    Response schema for post-game popcorn table talk after roles and word are revealed.
+    """
+    message: str = Field(
+        description="Conversational 1-2 sentence reaction to the game outcome or another player's comment",
+        min_length=5,
+        max_length=280,
+    )
+    tone: Literal["defensive", "proud", "analytical", "playful", "shocked"] = Field(
+        description="Emotional tone of the comment",
+    )
+    reply_to: Optional[str] = Field(
+        default=None,
+        description="Optional player ID this comment is reacting to (e.g., 'Player_3')",
     )

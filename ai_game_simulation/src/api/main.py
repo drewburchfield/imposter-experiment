@@ -1,7 +1,7 @@
 """
 FastAPI backend for AI Imposter Game Simulation.
-Provides REST API and Server-Sent Events (SSE) streaming for real-time game
-observation, plus System 1 (Google Gemini Decisions API) referee telemetry.
+Provides REST API, Server-Sent Events (SSE) streaming, SQLite persistence,
+Google Gemini Decisions API (System 1) telemetry, and Nano Banana 3 artwork serving.
 """
 
 import asyncio
@@ -25,6 +25,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, model_validator
 
 from ..ai.decisions import GeminiDecisionsClient
+from ..ai.nano_banana import NanoBananaArtist, SAFE_ART_FILENAME_RE, get_art_dir
 from ..ai.openrouter_sdk import AVAILABLE_MODELS, OpenRouterSDKClient, is_valid_model_key
 from ..game_engine.engine import GameConfig, GameEngine
 from ..game_engine.history import GameHistory, init_database
@@ -55,20 +56,19 @@ class ManagedGameSession:
     created_at: float = field(default_factory=time.monotonic)
 
 
-# Active game sessions & rate limit state
 game_sessions: Dict[str, ManagedGameSession] = {}
 ip_request_timestamps: Dict[str, Deque[float]] = {}
 active_games_semaphore: Optional[asyncio.Semaphore] = None
 
 
 def _get_client_ip(request: Request) -> str:
-    """Extract client IP, respecting Fly.io / reverse proxy headers."""
-    fly_ip = request.headers.get("fly-client-ip")
-    if fly_ip:
-        return fly_ip.strip()
+    """Extract client IP, respecting reverse-proxy headers (Caddy/nginx/Traefik on Bigbot)."""
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
         return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip.strip()
     return request.client.host if request.client else "unknown"
 
 
@@ -100,18 +100,29 @@ def _evict_expired_sessions() -> None:
         game_sessions.pop(gid, None)
 
 
+def _build_llm_client() -> Optional[OpenRouterSDKClient]:
+    """Initialize OpenRouter or Vibe Proxy LLM client from environment."""
+    if os.getenv("LLM_PROVIDER", "").lower() == "vibeproxy" or (
+        not os.getenv("OPENROUTER_API_KEY") and os.getenv("VIBE_PROXY_URL")
+    ):
+        return OpenRouterSDKClient(provider="vibeproxy", base_url=os.getenv("VIBE_PROXY_URL"))
+    api_key = os.getenv("OPENROUTER_API_KEY")
+    if api_key:
+        return OpenRouterSDKClient(api_key=api_key)
+    return None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Initialize SQLite schema and shared LLM clients on startup; close on shutdown."""
+    """Initialize SQLite schema and shared AI clients on startup; close on shutdown."""
     global active_games_semaphore
     init_database()
+    get_art_dir()
     active_games_semaphore = asyncio.Semaphore(MAX_CONCURRENT_GAMES)
 
-    openrouter_key = os.getenv("OPENROUTER_API_KEY")
-    app.state.openrouter_client = (
-        OpenRouterSDKClient(api_key=openrouter_key) if openrouter_key else None
-    )
+    app.state.openrouter_client = _build_llm_client()
     app.state.decisions_client = GeminiDecisionsClient()
+    app.state.artist = NanoBananaArtist()
 
     yield
 
@@ -119,19 +130,21 @@ async def lifespan(app: FastAPI):
         await app.state.openrouter_client.aclose()
     if app.state.decisions_client is not None:
         await app.state.decisions_client.aclose()
+    if app.state.artist is not None:
+        await app.state.artist.aclose()
 
 
 app = FastAPI(
     title="Imposter Mystery - AI Game API",
-    description="Observable AI imposter game with System 2 LLM players and System 1 Gemini Decisions referee",
-    version="3.0.0",
+    description="Observable AI imposter game with System 2 players, System 1 Gemini Decisions radar, and Nano Banana 3 visuals",
+    version="3.1.0",
     lifespan=lifespan,
 )
 
 # CORS: never combine wildcard origins with allow_credentials=True
 _cors_env = os.getenv(
     "CORS_ORIGINS",
-    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000",
+    "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://localhost:8080",
 )
 _allowed_origins = [origin.strip() for origin in _cors_env.split(",") if origin.strip()]
 
@@ -160,6 +173,8 @@ class CreateGameRequest(BaseModel):
     default_model: str = "gemini-3"
     model_distribution: Optional[Dict[str, int]] = None
     enable_system1: bool = True
+    enable_discussion: bool = True
+    enable_visuals: bool = True
 
     @model_validator(mode="after")
     def validate_game_rules(self) -> "CreateGameRequest":
@@ -206,6 +221,7 @@ class GameSession(BaseModel):
     status: str
     stream_url: str
     system1_enabled: bool
+    visuals_enabled: bool
 
 
 # ============================================
@@ -214,22 +230,28 @@ class GameSession(BaseModel):
 
 @app.get("/health")
 async def health_check():
-    """Health check endpoint for Fly.io."""
+    """Health check endpoint."""
     return {"status": "healthy"}
 
 
 @app.get("/api/status")
 async def api_status(request: Request):
-    """API status and System 1 availability metadata."""
+    """API status, LLM provider, System 1, and Nano Banana 3 availability."""
+    llm_client: Optional[OpenRouterSDKClient] = getattr(request.app.state, "openrouter_client", None)
     decisions_client: Optional[GeminiDecisionsClient] = getattr(
         request.app.state, "decisions_client", None
     )
+    artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
     return {
         "app": "Imposter Mystery AI Game",
-        "version": "3.0.0",
+        "version": "3.1.0",
         "status": "running",
+        "llm_provider": getattr(llm_client, "provider", None),
         "system1_enabled": bool(decisions_client and decisions_client.enabled),
         "system1_model": decisions_client.model if decisions_client and decisions_client.enabled else None,
+        "visuals_enabled": bool(artist and artist.enabled),
+        "visuals_model": artist.active_model if artist and artist.enabled else None,
+        "visuals_backend": artist.active_backend if artist and artist.enabled else None,
         "available_models": {
             key: {"name": info["name"], "provider": info["provider"]}
             for key, info in AVAILABLE_MODELS.items()
@@ -247,19 +269,19 @@ async def create_game(payload: CreateGameRequest, request: Request):
         request.app.state, "openrouter_client", None
     )
     if openrouter_client is None:
-        api_key = os.getenv("OPENROUTER_API_KEY")
-        if not api_key:
-            logger.error("OPENROUTER_API_KEY not configured")
+        openrouter_client = _build_llm_client()
+        if openrouter_client is None:
+            logger.error("No LLM backend configured (set OPENROUTER_API_KEY or VIBE_PROXY_URL)")
             raise HTTPException(
                 status_code=503,
-                detail="AI service is not configured. Please set OPENROUTER_API_KEY.",
+                detail="AI service is not configured. Set OPENROUTER_API_KEY or VIBE_PROXY_URL.",
             )
-        openrouter_client = OpenRouterSDKClient(api_key=api_key)
         request.app.state.openrouter_client = openrouter_client
 
     decisions_client: Optional[GeminiDecisionsClient] = getattr(
         request.app.state, "decisions_client", None
     )
+    artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
 
     try:
         game_id = str(uuid.uuid4())
@@ -274,6 +296,8 @@ async def create_game(payload: CreateGameRequest, request: Request):
             default_model=payload.default_model,
             model_distribution=payload.model_distribution,
             enable_system1=payload.enable_system1,
+            enable_discussion=payload.enable_discussion,
+            enable_visuals=payload.enable_visuals,
         )
 
         history = GameHistory(game_id)
@@ -281,7 +305,9 @@ async def create_game(payload: CreateGameRequest, request: Request):
             config=config,
             openrouter_client=openrouter_client,
             decisions_client=decisions_client,
+            artist=artist,
             history=history,
+            game_id=game_id,
         )
 
         game_sessions[game_id] = ManagedGameSession(
@@ -295,6 +321,7 @@ async def create_game(payload: CreateGameRequest, request: Request):
             status="created",
             stream_url=f"/api/game/{game_id}/stream",
             system1_enabled=engine.system1_active,
+            visuals_enabled=engine.visuals_active,
         )
 
     except ValueError as exc:
@@ -313,11 +340,7 @@ async def create_game(payload: CreateGameRequest, request: Request):
 
 @app.get("/api/game/{game_id}/stream")
 async def stream_game(game_id: str):
-    """
-    Server-Sent Events stream of game progression driven by GameEngine.run_game().
-    Rejects duplicate/reconnected streams for the same game_id to prevent state
-    corruption and duplicate LLM spend.
-    """
+    """Server-Sent Events stream of game progression driven by GameEngine.run_game()."""
     session = game_sessions.get(game_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -335,7 +358,6 @@ async def stream_game(game_id: str):
             detail="Server is currently running the maximum number of concurrent games. Please try again shortly.",
         )
 
-    # Mark running immediately before yielding to prevent concurrent reconnect races
     session.status = "running"
     event_queue: asyncio.Queue = asyncio.Queue()
 
@@ -433,6 +455,59 @@ async def list_games(limit: int = Query(default=10, ge=1, le=100)):
         )
 
 
+@app.post("/api/game/{game_id}/poster")
+async def generate_game_poster(game_id: str, request: Request):
+    """Generate a Nano Banana 3 Noir Case File Poster on demand for a persisted game."""
+    artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
+    if artist is None or not artist.enabled:
+        raise HTTPException(
+            status_code=503,
+            detail="Nano Banana 3 image generation is not configured (set GEMINI_API_KEY or VIBE_PROXY_URL).",
+        )
+
+    record = await asyncio.to_thread(GameHistory.load_game, game_id)
+    if not record:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    game = record["game"]
+    result = game.get("result") or {}
+    clues = [
+        a["data"]["clue"]
+        for a in record["actions"]
+        if a.get("action_type") == "clue" and isinstance(a.get("data"), dict) and "clue" in a["data"]
+    ]
+    artwork = await artist.generate_case_file_poster(
+        game_id=game_id,
+        word=game["word"],
+        category=game["category"],
+        actual_imposters=result.get("actual_imposters", []),
+        eliminated_players=result.get("eliminated_players", []),
+        clues=clues,
+        winner=result.get("winner"),
+    )
+    if artwork is None:
+        raise HTTPException(status_code=502, detail="Failed to generate case file poster.")
+
+    payload = artwork.to_event_dict()
+    history = GameHistory(game_id)
+    await asyncio.to_thread(history.save_visual_artifact, payload)
+    return payload
+
+
+@app.get("/api/art/{filename}")
+async def serve_art_file(filename: str):
+    """Serve generated Nano Banana artwork with strict filename and path-containment checks."""
+    if not SAFE_ART_FILENAME_RE.match(filename):
+        raise HTTPException(status_code=400, detail="Invalid artwork filename")
+
+    art_dir = get_art_dir().resolve()
+    target = (art_dir / filename).resolve()
+    if not target.is_relative_to(art_dir) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Artwork not found")
+
+    return FileResponse(target)
+
+
 # ============================================
 # STATIC FILE SERVING
 # ============================================
@@ -449,7 +524,6 @@ if frontend_dist.exists():
         """Serve the React SPA."""
         index_file = frontend_dist / "index.html"
         if not index_file.is_file():
-            logger.error("Frontend index.html not found at %s", index_file)
             raise HTTPException(status_code=503, detail="Application frontend is not available.")
         return FileResponse(index_file, media_type="text/html")
 
@@ -458,7 +532,6 @@ if frontend_dist.exists():
         """Serve statistical probability simulator."""
         simulator_file = frontend_dist / "simulator.html"
         if not simulator_file.is_file():
-            logger.warning("Simulator file not found at %s", simulator_file)
             raise HTTPException(status_code=404, detail="Simulator not found")
         return FileResponse(simulator_file, media_type="text/html")
 
@@ -491,7 +564,7 @@ else:
         """Development mode placeholder when frontend dist is not built."""
         return {
             "app": "Imposter Mystery AI Game",
-            "version": "3.0.0",
+            "version": "3.1.0",
             "status": "running",
             "mode": "development",
             "note": "Frontend not built. Run 'npm run build' in frontend/ directory.",

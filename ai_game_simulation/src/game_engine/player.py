@@ -6,13 +6,14 @@ broken role alternation.
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Dict, List, Optional
 
 from ..ai.prompts import (
     IMPOSTER_SYSTEM_PROMPT,
     NON_IMPOSTER_SYSTEM_PROMPT,
     build_clue_prompt,
+    build_post_game_discussion_prompt,
     build_single_vote_prompt,
 )
 from ..ai.schemas import ClueResponse, PlayerRole
@@ -139,6 +140,32 @@ class AIPlayer:
     def record_clue(self, clue_response: ClueResponse) -> None:
         """Record a clue this player gave."""
         self.clues_given.append(clue_response)
+
+    def build_post_game_discussion_messages(
+        self,
+        *,
+        word: str,
+        actual_imposters: List[str],
+        eliminated_players: List[str],
+        all_clues: List[Dict],
+        discussion_so_far: List[Dict],
+    ) -> List[Dict[str, str]]:
+        """Build clean [system, user] messages for post-game table talk."""
+        prompt = build_post_game_discussion_prompt(
+            player_id=self.player_id,
+            role=self.role,
+            word=word,
+            category=self.category,
+            my_clues=[c.clue for c in self.clues_given],
+            actual_imposters=actual_imposters,
+            eliminated_players=eliminated_players,
+            all_clues=all_clues,
+            discussion_so_far=discussion_so_far,
+        )
+        return [
+            {"role": "system", "content": self.get_system_prompt()},
+            {"role": "user", "content": prompt},
+        ]
 
     def __repr__(self) -> str:
         role_emoji = "🎭" if self.role == PlayerRole.IMPOSTER else "✓"
