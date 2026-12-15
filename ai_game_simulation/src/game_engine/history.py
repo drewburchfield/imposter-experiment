@@ -1,139 +1,136 @@
 """
 GameHistory - Complete audit trail of game events for analysis and replay.
-Stores all actions, thoughts, and outcomes in SQLite.
+Stores game setup, clues, sequential votes, System 1 evaluations, and final
+outcomes in SQLite.
 """
 
-import sqlite3
-import json
-import uuid
+from contextlib import closing
 from datetime import datetime
-from typing import List, Dict, Optional
-from dataclasses import dataclass, asdict
+import json
+import logging
+import os
 from pathlib import Path
+import sqlite3
+from typing import Any, Dict, List, Optional
+import uuid
+
+logger = logging.getLogger(__name__)
 
 
-def init_database(db_path: str = "./data/games.db"):
-    """Initialize SQLite database with schema"""
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+def get_database_path(db_path: Optional[str] = None) -> str:
+    """Resolve the SQLite database path from argument or DATABASE_PATH env var."""
+    return db_path or os.getenv("DATABASE_PATH", "./data/games.db")
 
-    conn = sqlite3.connect(db_path)
-    cursor = conn.cursor()
 
-    # Games table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS games (
-            id TEXT PRIMARY KEY,
-            word TEXT NOT NULL,
-            category TEXT NOT NULL,
-            num_players INTEGER NOT NULL,
-            num_imposters INTEGER NOT NULL,
-            model_config TEXT NOT NULL,
-            result TEXT,
-            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-        )
-    """)
+def init_database(db_path: Optional[str] = None) -> str:
+    """Initialize SQLite database with schema."""
+    resolved = get_database_path(db_path)
+    Path(resolved).parent.mkdir(parents=True, exist_ok=True)
 
-    # Actions table (clues, votes, discussion)
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS actions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            game_id TEXT NOT NULL,
-            round INTEGER,
-            player_id TEXT NOT NULL,
-            player_model TEXT NOT NULL,
-            role TEXT NOT NULL,
-            action_type TEXT NOT NULL,
-            data TEXT NOT NULL,
-            timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-            FOREIGN KEY (game_id) REFERENCES games(id)
-        )
-    """)
+    with closing(sqlite3.connect(resolved)) as conn:
+        with conn:
+            cursor = conn.cursor()
 
-    # Analytics table
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS analytics (
-            game_id TEXT PRIMARY KEY,
-            deception_rate REAL,
-            detection_accuracy REAL,
-            avg_clue_quality REAL,
-            voting_consensus REAL,
-            metrics TEXT,
-            FOREIGN KEY (game_id) REFERENCES games(id)
-        )
-    """)
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS games (
+                    id TEXT PRIMARY KEY,
+                    word TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    num_players INTEGER NOT NULL,
+                    num_imposters INTEGER NOT NULL,
+                    model_config TEXT NOT NULL,
+                    result TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+                """
+            )
 
-    conn.commit()
-    conn.close()
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS actions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    game_id TEXT NOT NULL,
+                    round INTEGER,
+                    player_id TEXT NOT NULL,
+                    player_model TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    action_type TEXT NOT NULL,
+                    data TEXT NOT NULL,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (game_id) REFERENCES games(id)
+                )
+                """
+            )
+
+            cursor.execute(
+                """
+                CREATE TABLE IF NOT EXISTS analytics (
+                    game_id TEXT PRIMARY KEY,
+                    deception_rate REAL,
+                    detection_accuracy REAL,
+                    avg_clue_quality REAL,
+                    voting_consensus REAL,
+                    metrics TEXT,
+                    FOREIGN KEY (game_id) REFERENCES games(id)
+                )
+                """
+            )
+
+    return resolved
 
 
 class GameHistory:
     """
-    Manages complete game history and persistence.
-    Tracks all events for replay, analysis, and educational purposes.
+    Manages complete game history and SQLite persistence.
     """
 
-    def __init__(self, game_id: Optional[str] = None, db_path: str = "./data/games.db"):
+    def __init__(self, game_id: Optional[str] = None, db_path: Optional[str] = None):
         self.game_id = game_id or str(uuid.uuid4())
-        self.db_path = db_path
-
-        # In-memory event log
-        self.events: List[Dict] = []
-
-        # Initialize DB
-        init_database(db_path)
+        self.db_path = get_database_path(db_path)
+        self.events: List[Dict[str, Any]] = []
+        self._game_started_saved = False
 
     def add_event(
         self,
         event_type: str,
-        data: Dict,
+        data: Dict[str, Any],
         player_id: Optional[str] = None,
-        round_num: Optional[int] = None
-    ):
-        """
-        Add an event to the history.
+        round_num: Optional[int] = None,
+    ) -> None:
+        """Append an event to the in-memory log."""
+        self.events.append(
+            {
+                "type": event_type,
+                "timestamp": datetime.now().isoformat(),
+                "game_id": self.game_id,
+                "player_id": player_id,
+                "round": round_num,
+                "data": data,
+            }
+        )
 
-        Args:
-            event_type: Type of event (game_start, clue, vote, game_end, etc.)
-            data: Event-specific data
-            player_id: Player who performed the action (if applicable)
-            round_num: Round number (if applicable)
-        """
-        event = {
-            "type": event_type,
-            "timestamp": datetime.now().isoformat(),
-            "game_id": self.game_id,
-            "player_id": player_id,
-            "round": round_num,
-            "data": data
-        }
+    def save_game_start(self, config: Dict[str, Any], players: List[Dict[str, Any]]) -> None:
+        """Insert the parent game row when a game starts."""
+        self.add_event("game_start", {"config": config, "players": players})
 
-        self.events.append(event)
-
-    def save_game_start(self, config: Dict, players: List[Dict]):
-        """Record game initialization"""
-        self.add_event("game_start", {
-            "config": config,
-            "players": players
-        })
-
-        # Insert into games table
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute("""
-            INSERT INTO games (id, word, category, num_players, num_imposters, model_config)
-            VALUES (?, ?, ?, ?, ?, ?)
-        """, (
-            self.game_id,
-            config.get("word"),
-            config.get("category"),
-            config.get("num_players"),
-            config.get("num_imposters"),
-            json.dumps(config)
-        ))
-
-        conn.commit()
-        conn.close()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO games (id, word, category, num_players, num_imposters, model_config)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        config.get("word", ""),
+                        config.get("category", ""),
+                        config.get("num_players", 0),
+                        config.get("num_imposters", 0),
+                        json.dumps({"config": config, "players": players}),
+                    ),
+                )
+        self._game_started_saved = True
 
     def save_clue(
         self,
@@ -144,141 +141,247 @@ class GameHistory:
         clue: str,
         thinking: str,
         confidence: int,
-        word_hypothesis: Optional[str] = None
-    ):
-        """Record a clue action"""
+        word_hypothesis: Optional[str] = None,
+    ) -> None:
+        """Record a clue action."""
         data = {
             "clue": clue,
             "thinking": thinking,
             "confidence": confidence,
-            "word_hypothesis": word_hypothesis
+            "word_hypothesis": word_hypothesis,
         }
-
         self.add_event("clue", data, player_id, round_num)
 
-        # Insert into actions table
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
-
-        cursor.execute("""
-            INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            self.game_id,
-            round_num,
-            player_id,
-            player_model,
-            role,
-            "clue",
-            json.dumps(data)
-        ))
-
-        conn.commit()
-        conn.close()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        round_num,
+                        player_id,
+                        player_model,
+                        role,
+                        "clue",
+                        json.dumps(data),
+                    ),
+                )
 
     def save_vote(
         self,
+        voting_round: int,
         player_id: str,
         player_model: str,
         role: str,
-        votes: List[str],
+        vote: str,
         thinking: str,
-        reasoning: Dict[str, str],
-        confidence: int
-    ):
-        """Record a vote action"""
+        reasoning: str,
+        confidence: int,
+    ) -> None:
+        """Record a sequential vote action."""
         data = {
-            "votes": votes,
+            "voting_round": voting_round,
+            "vote": vote,
             "thinking": thinking,
             "reasoning": reasoning,
-            "confidence": confidence
+            "confidence": confidence,
         }
+        self.add_event("vote", data, player_id, voting_round)
 
-        self.add_event("vote", data, player_id, None)
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        voting_round,
+                        player_id,
+                        player_model,
+                        role,
+                        "vote",
+                        json.dumps(data),
+                    ),
+                )
 
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+    def save_system1_analysis(self, evaluation_event: Dict[str, Any]) -> None:
+        """Record a System 1 (gemini-decision-1) clue evaluation."""
+        self.add_event(
+            "system1_analysis",
+            evaluation_event,
+            evaluation_event.get("player_id"),
+            evaluation_event.get("round"),
+        )
 
-        cursor.execute("""
-            INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        """, (
-            self.game_id,
-            None,
-            player_id,
-            player_model,
-            role,
-            "vote",
-            json.dumps(data)
-        ))
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        evaluation_event.get("round"),
+                        evaluation_event.get("player_id", "referee"),
+                        evaluation_event.get("model", "gemini-decision-1"),
+                        "system1_referee",
+                        "system1_analysis",
+                        json.dumps(evaluation_event),
+                    ),
+                )
 
-        conn.commit()
-        conn.close()
-
-    def save_game_result(self, result: Dict):
-        """Record final game results"""
+    def save_game_result(self, result: Dict[str, Any]) -> None:
+        """Record final game results and summary analytics."""
         self.add_event("game_end", result)
 
-        # Update games table with result
-        conn = sqlite3.connect(self.db_path)
-        cursor = conn.cursor()
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                cursor = conn.execute(
+                    """
+                    UPDATE games
+                    SET result = ?
+                    WHERE id = ?
+                    """,
+                    (json.dumps(result), self.game_id),
+                )
+                if cursor.rowcount == 0:
+                    logger.warning(
+                        "save_game_result updated 0 rows for game_id=%s (game_start not saved)",
+                        self.game_id,
+                    )
 
-        cursor.execute("""
-            UPDATE games
-            SET result = ?
-            WHERE id = ?
-        """, (json.dumps(result), self.game_id))
-
-        conn.commit()
-        conn.close()
-
-    def get_events_for_sse(self) -> List[Dict]:
-        """
-        Get all events formatted for SSE streaming.
-        Used by FastAPI to stream game to frontend.
-        """
-        return self.events
-
-    def to_json(self) -> str:
-        """Export full history as JSON"""
-        return json.dumps({
-            "game_id": self.game_id,
-            "events": self.events
-        }, indent=2)
+                s1 = result.get("system1_summary") or {}
+                detection_accuracy = result.get("detection_accuracy")
+                deception_rate = (
+                    1.0 - float(detection_accuracy)
+                    if detection_accuracy is not None
+                    else None
+                )
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO analytics
+                        (game_id, deception_rate, detection_accuracy, avg_clue_quality, voting_consensus, metrics)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        deception_rate,
+                        detection_accuracy,
+                        s1.get("avg_clue_quality"),
+                        None,
+                        json.dumps({"system1": s1}),
+                    ),
+                )
 
     @staticmethod
-    def load_game(game_id: str, db_path: str = "./data/games.db") -> Optional[Dict]:
-        """Load a complete game from database"""
-        conn = sqlite3.connect(db_path)
-        cursor = conn.cursor()
+    def load_game(game_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """Load a complete game and its actions from SQLite."""
+        resolved = get_database_path(db_path)
+        with closing(sqlite3.connect(resolved)) as conn:
+            cursor = conn.cursor()
 
-        # Get game info
-        cursor.execute("SELECT * FROM games WHERE id = ?", (game_id,))
-        game_row = cursor.fetchone()
+            cursor.execute("SELECT * FROM games WHERE id = ?", (game_id,))
+            game_row = cursor.fetchone()
+            if not game_row:
+                return None
 
-        if not game_row:
-            return None
+            cursor.execute(
+                "SELECT * FROM actions WHERE game_id = ? ORDER BY id",
+                (game_id,),
+            )
+            action_rows = cursor.fetchall()
 
-        # Get all actions
-        cursor.execute("""
-            SELECT * FROM actions WHERE game_id = ? ORDER BY id
-        """, (game_id,))
-        action_rows = cursor.fetchall()
+        game_dict = dict(
+            zip(
+                [
+                    "id",
+                    "word",
+                    "category",
+                    "num_players",
+                    "num_imposters",
+                    "model_config",
+                    "result",
+                    "created_at",
+                ],
+                game_row,
+            )
+        )
+        if game_dict.get("result"):
+            try:
+                game_dict["result"] = json.loads(game_dict["result"])
+            except json.JSONDecodeError:
+                pass
+        if game_dict.get("model_config"):
+            try:
+                game_dict["model_config"] = json.loads(game_dict["model_config"])
+            except json.JSONDecodeError:
+                pass
 
-        conn.close()
+        actions = []
+        for row in action_rows:
+            action_dict = dict(
+                zip(
+                    [
+                        "id",
+                        "game_id",
+                        "round",
+                        "player_id",
+                        "player_model",
+                        "role",
+                        "action_type",
+                        "data",
+                        "timestamp",
+                    ],
+                    row,
+                )
+            )
+            try:
+                action_dict["data"] = json.loads(action_dict["data"])
+            except json.JSONDecodeError:
+                pass
+            actions.append(action_dict)
 
-        return {
-            "game": dict(zip(
-                ["id", "word", "category", "num_players", "num_imposters",
-                 "model_config", "result", "created_at"],
-                game_row
-            )),
-            "actions": [
-                dict(zip(
-                    ["id", "game_id", "round", "player_id", "player_model",
-                     "role", "action_type", "data", "timestamp"],
-                    row
-                ))
-                for row in action_rows
-            ]
-        }
+        return {"game": game_dict, "actions": actions}
+
+    @staticmethod
+    def list_games(limit: int = 10, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
+        """List recent games ordered by creation timestamp descending."""
+        resolved = get_database_path(db_path)
+        with closing(sqlite3.connect(resolved)) as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                """
+                SELECT id, word, category, num_players, num_imposters, created_at, result
+                FROM games
+                ORDER BY created_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            )
+            rows = cursor.fetchall()
+
+        games = []
+        for row in rows:
+            try:
+                result_data = json.loads(row[6]) if row[6] else None
+            except json.JSONDecodeError as exc:
+                logger.error("Failed to parse game result JSON for game %s: %s", row[0], exc)
+                result_data = None
+            games.append(
+                {
+                    "id": row[0],
+                    "word": row[1],
+                    "category": row[2],
+                    "num_players": row[3],
+                    "num_imposters": row[4],
+                    "created_at": row[5],
+                    "result": result_data,
+                }
+            )
+        return games

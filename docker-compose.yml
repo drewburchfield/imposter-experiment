@@ -1,11 +1,16 @@
-version: '3.8'
 services:
-  imposter:
-    build: .
+  imposter-ai-game:
+    build:
+      context: ./ai_game_simulation
+      dockerfile: Dockerfile
     container_name: imposter-experiment
     restart: unless-stopped
     ports:
-      - "8765:80"
+      - "8080:8080"
+    env_file:
+      - ./ai_game_simulation/.env
     volumes:
-      - ./index.html:/usr/share/nginx/html/index.html:ro
-      - ./README.md:/usr/share/nginx/html/README.md:ro
+      - imposter_data:/app/data
+
+volumes:
+  imposter_data:

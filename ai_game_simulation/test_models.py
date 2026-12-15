@@ -26,8 +26,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).parent / "src"))
 
 from src.ai.openrouter_sdk import OpenRouterSDKClient
-from src.ai.schemas import ClueResponse, VoteResponse
-from src.ai.prompts import build_clue_prompt, build_voting_prompt, PlayerRole
+from src.ai.schemas import ClueResponse, SingleVoteResponse
+from src.ai.prompts import build_clue_prompt, build_single_vote_prompt, PlayerRole
 
 # Load environment
 load_dotenv()
@@ -250,13 +250,17 @@ async def test_model_voting(
 
         messages = [{
             'role': 'user',
-            'content': build_voting_prompt(
+            'content': build_single_vote_prompt(
                 player_id='TestPlayer',
                 role=PlayerRole.NON_IMPOSTER,
                 all_clues=all_clues,
-                num_imposters=1,
+                voting_round=1,
+                total_voting_rounds=1,
+                eliminated_players=[],
+                previous_votes_this_round=[],
                 word='beach',
-                category='nature'
+                category='nature',
+                active_players=['TestPlayer', 'P1', 'P2', 'P3', 'P4']
             )
         }]
 
@@ -264,7 +268,7 @@ async def test_model_voting(
         response = await client.call(
             messages=messages,
             model=model_id,
-            response_format=VoteResponse,
+            response_format=SingleVoteResponse,
             temperature=0.5,
             max_tokens=800,
             max_retries=1
@@ -274,7 +278,7 @@ async def test_model_voting(
         result['available'] = True
         result['json_valid'] = True
         result['latency_ms'] = round(latency, 2)
-        result['votes'] = response.votes
+        result['votes'] = [response.vote]
         result['confidence'] = response.confidence
         result['reasoning_quality'] = len(response.thinking)
 

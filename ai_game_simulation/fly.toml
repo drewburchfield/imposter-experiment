@@ -11,6 +11,11 @@ primary_region = 'iad'
 
 [env]
   LOG_LEVEL = 'INFO'
+  DATABASE_PATH = '/app/data/games.db'
+
+[mounts]
+  source = 'imposter_data'
+  destination = '/app/data'
 
 [http_service]
   internal_port = 8080

@@ -1,6 +1,6 @@
 /**
  * TypeScript types for the imposter game.
- * Matches backend Pydantic models.
+ * Matches backend FastAPI / Pydantic event payloads.
  */
 
 export type PlayerRole = 'imposter' | 'non_imposter';
@@ -8,7 +8,7 @@ export type PlayerRole = 'imposter' | 'non_imposter';
 export interface Player {
   id: string;
   model: string;
-  role?: PlayerRole; // Unknown until reveal
+  role?: PlayerRole;
 }
 
 export interface ClueEvent {
@@ -21,30 +21,60 @@ export interface ClueEvent {
   thinking: string;
   confidence: number;
   word_hypothesis?: string;
+  latency_ms?: number;
 }
 
-// Legacy batch voting (deprecated)
-export interface LegacyVoteEvent {
-  type: 'vote';
+export interface System1AnalysisEvent {
+  type: 'system1_analysis';
+  model: string;
+  round: number;
   player_id: string;
-  votes: string[];
-  thinking: string;
-  reasoning: Record<string, string>;
-  confidence: number;
+  clue: string;
+  giveaway_probability: number;
+  giveaway_confidence: number;
+  is_giveaway: boolean;
+  clue_quality_score: number;
+  clue_quality_max: number;
+  clue_quality_label: string;
+  clue_quality_confidence: number;
+  suspicion_scores: Record<string, number>;
+  top_suspect: string | null;
+  top_suspect_probability: number | null;
+  top_suspect_distribution: Record<string, number>;
+  latency_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  questions_evaluated: number;
 }
 
-// New sequential voting - one player at a time
+export interface System1Summary {
+  model: string;
+  total_calls: number;
+  total_questions_evaluated: number;
+  total_input_tokens: number;
+  total_output_tokens: number;
+  avg_latency_ms: number;
+  system2_avg_latency_ms: number;
+  speedup_factor: number | null;
+  avg_clue_quality: number;
+  final_suspicion_scores: Record<string, number>;
+  top_suspects: string[];
+  detection_accuracy: number;
+}
+
 export interface VoteEvent {
   type: 'vote';
   voting_round: number;
   player_id: string;
-  vote: string;  // Single player they're voting for
+  player_model?: string;
+  vote: string;
   thinking: string;
   reasoning: string;
   confidence: number;
-  votes_so_far: Record<string, number>;  // Running tally
-  total_votes_cast: number;  // How many players have voted so far
-  total_active_players: number;  // Total players who will vote
+  votes_so_far: Record<string, number>;
+  total_votes_cast: number;
+  total_active_players: number;
+  latency_ms?: number;
 }
 
 export interface VotingRoundStartEvent {
@@ -71,13 +101,6 @@ export interface ValidationErrorEvent {
   message: string;
 }
 
-export interface InstantRevealEvent {
-  type: 'instant_reveal';
-  player_id: string;
-  role: string;
-  reason: string;
-}
-
 export interface GameResult {
   word: string;
   category: string;
@@ -85,6 +108,9 @@ export interface GameResult {
   eliminated_players: string[];
   detection_accuracy: number;
   total_rounds: number;
+  winner?: string | null;
+  early_end_reason?: string | null;
+  system1_summary?: System1Summary | null;
 }
 
 export interface PlayerThinkingEvent {
@@ -98,10 +124,17 @@ export interface PlayerThinkingEvent {
 }
 
 export type GameEvent =
-  | { type: 'game_start'; players: Player[] }
+  | {
+      type: 'game_start';
+      players: Player[];
+      system1_enabled?: boolean;
+      system1_model?: string | null;
+    }
   | { type: 'round_start'; round: number; total_rounds: number }
   | PlayerThinkingEvent
   | ClueEvent
+  | System1AnalysisEvent
+  | ValidationErrorEvent
   | { type: 'round_end'; round: number }
   | { type: 'voting_start' }
   | VotingRoundStartEvent
@@ -110,12 +143,7 @@ export type GameEvent =
   | { type: 'game_complete'; result: GameResult }
   | { type: 'error'; message: string };
 
-export interface GameConfig {
-  word: string;
-  category: string;
-  num_players: number;
-  num_imposters: number;
-  num_rounds: number;
-  model_strategy?: string;
-  model_distribution?: Record<string, number>;
-}
+export type SelectedHistoryItem =
+  | { kind: 'clue'; index: number }
+  | { kind: 'vote'; index: number }
+  | null;

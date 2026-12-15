@@ -380,3 +380,69 @@
     font-size: 3rem;
   }
 }
+
+/* System 1 vs System 2 Showdown card */
+.system1-showdown {
+  margin-top: 1.25rem;
+  padding: 1rem 1.25rem;
+  max-width: 680px;
+  width: 100%;
+  background: rgba(0, 217, 255, 0.06);
+  border: 1px solid rgba(0, 217, 255, 0.4);
+  border-radius: 12px;
+  opacity: 0;
+  animation: fadeInUp 0.6s ease-out forwards;
+}
+
+.showdown-header {
+  font-family: 'Space Mono', monospace;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #00d9ff;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  text-align: center;
+  margin-bottom: 0.75rem;
+}
+
+.showdown-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.75rem;
+}
+
+@media (max-width: 600px) {
+  .showdown-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.showdown-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: 0.6rem;
+  background: rgba(15, 23, 42, 0.7);
+  border-radius: 8px;
+}
+
+.showdown-stat .stat-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #8b8b9a;
+}
+
+.showdown-stat .stat-value {
+  font-family: 'Space Mono', monospace;
+  font-size: 1.35rem;
+  font-weight: 700;
+  color: #06ffa5;
+  margin: 0.2rem 0;
+}
+
+.showdown-stat .stat-sub {
+  font-size: 0.75rem;
+  color: #cbd5e1;
+}

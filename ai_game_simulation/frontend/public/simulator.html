@@ -8,7 +8,7 @@
     <!-- Analytics (only loads on production domains) -->
     <script>
     (function() {
-        var defined_domains = ['imposter.drewburchfield.com', 'imposter-experiment.fly.dev'];
+        var defined_domains = ['imposter.drewburchfield.com', 'imposter-ai-game.fly.dev'];
         if (!defined_domains.includes(window.location.hostname)) return;
 
         // PostHog (via proxy)
@@ -937,8 +937,8 @@
                 </div>
                 <div class="pattern-card">
                     <div class="pattern-card-label">Theoretical Prediction</div>
-                    <div class="pattern-card-value">1.61%</div>
-                    <div class="pattern-card-subtext">(1 in 62)</div>
+                    <div class="pattern-card-value" id="pattern-theoretical">1.61%</div>
+                    <div class="pattern-card-subtext" id="pattern-theoretical-odds">(1 in 62)</div>
                 </div>
             </div>
 
@@ -967,7 +967,7 @@
                     Each simulation runs 3 complete rounds using your experiment configurations,
                     then checks if the pattern matches: <strong>Selected in Round 1, NOT in Round 2, Selected in Round 3</strong>
                 </p>
-                <div class="preset-buttons" style="justify-content: center;">
+                <div class="preset-buttons" id="jen-story-buttons" style="justify-content: center;">
                     <button onclick="app.runJenStorySimulation(100)">100 Games</button>
                     <button onclick="app.runJenStorySimulation(1000)">1,000 Games</button>
                     <button onclick="app.runJenStorySimulation(10000)">10,000 Games</button>
@@ -998,8 +998,8 @@
                     </div>
                     <div class="pattern-card">
                         <div class="pattern-card-label">Theoretical (from math)</div>
-                        <div class="pattern-card-value">1.61%</div>
-                        <div class="pattern-card-subtext">(1 in 62)</div>
+                        <div class="pattern-card-value" id="jen-story-theory-percent">1.61%</div>
+                        <div class="pattern-card-subtext" id="jen-story-theory-odds">(1 in 62)</div>
                     </div>
                 </div>
 
@@ -1028,13 +1028,31 @@
             },
 
             getCount() {
-                return parseInt(document.getElementById('custom-count').value);
+                const parsed = parseInt(document.getElementById('custom-count').value, 10);
+                if (Number.isNaN(parsed) || parsed < 1) return 1000;
+                return Math.min(parsed, 100000);
             },
 
             getExperimentConfig(expNum) {
-                const players = parseInt(document.getElementById(`exp${expNum}-players`).value);
-                const imposters = parseInt(document.getElementById(`exp${expNum}-imposters`).value);
+                const players = parseInt(document.getElementById(`exp${expNum}-players`).value, 10);
+                const imposters = parseInt(document.getElementById(`exp${expNum}-imposters`).value, 10);
                 return { players, imposters };
+            },
+
+            validateConfig(expNum, config) {
+                if (Number.isNaN(config.players) || Number.isNaN(config.imposters)) {
+                    alert(`Experiment ${expNum}: Enter valid positive numbers for players and imposters.`);
+                    return false;
+                }
+                if (config.players < 1 || config.imposters < 1) {
+                    alert(`Experiment ${expNum}: Players and imposters must be at least 1.`);
+                    return false;
+                }
+                if (config.imposters > config.players) {
+                    alert(`Experiment ${expNum}: Imposters cannot exceed players!`);
+                    return false;
+                }
+                return true;
             },
 
             // Calculate theoretical probability
@@ -1078,8 +1096,7 @@
                 const config = this.getExperimentConfig(expNum);
 
                 // Validate
-                if (config.imposters > config.players) {
-                    alert(`Experiment ${expNum}: Imposters cannot exceed players!`);
+                if (!this.validateConfig(expNum, config)) {
                     return null;
                 }
 
@@ -1355,7 +1372,8 @@
 
                 // Update comparison cards
                 document.getElementById('pattern-experimental').textContent = compoundPercent.toFixed(2) + '%';
-                document.getElementById('pattern-experimental-odds').textContent = `(1 in ${odds})`;
+                document.getElementById('pattern-experimental-odds').textContent =
+                    compoundProb > 0 ? `(1 in ${odds})` : '(0% observed)';
 
                 // Calculate theoretical
                 const config1 = this.getExperimentConfig(1);
@@ -1367,6 +1385,11 @@
                 const theoreticalP3 = config3.imposters / config3.players;
                 const theoreticalCompound = theoreticalP1 * theoreticalP2Not * theoreticalP3;
                 const theoreticalPercent = theoreticalCompound * 100;
+                const theoreticalOdds = theoreticalCompound > 0 ? Math.round(1 / theoreticalCompound) : null;
+
+                document.getElementById('pattern-theoretical').textContent = theoreticalPercent.toFixed(2) + '%';
+                document.getElementById('pattern-theoretical-odds').textContent =
+                    theoreticalOdds ? `(1 in ${theoreticalOdds})` : '(0% impossible)';
 
                 // Verdict
                 const diff = Math.abs(compoundPercent - theoreticalPercent);
@@ -1393,6 +1416,17 @@
                 const config2 = this.getExperimentConfig(2);
                 const config3 = this.getExperimentConfig(3);
 
+                if (
+                    !this.validateConfig(1, config1) ||
+                    !this.validateConfig(2, config2) ||
+                    !this.validateConfig(3, config3)
+                ) {
+                    return;
+                }
+
+                const storyButtons = document.querySelectorAll('#jen-story-buttons button');
+                storyButtons.forEach((btn) => { btn.disabled = true; });
+
                 // Track full story simulation
                 if (typeof posthog !== 'undefined') posthog.capture('full_story_simulation', { num_games: totalGames });
                 if (typeof gtag !== 'undefined') gtag('event', 'full_story_simulation', { num_games: totalGames });
@@ -1405,60 +1439,70 @@
                 let matchingGames = 0;
                 const updateInterval = Math.max(1, Math.floor(totalGames / 100));
 
-                for (let i = 0; i < totalGames; i++) {
-                    // Run 3 rounds
-                    const r1Selected = this.runSingleSelection(config1.players, config1.imposters);
-                    const r2Selected = this.runSingleSelection(config2.players, config2.imposters);
-                    const r3Selected = this.runSingleSelection(config3.players, config3.imposters);
+                try {
+                    for (let i = 0; i < totalGames; i++) {
+                        // Run 3 rounds
+                        const r1Selected = this.runSingleSelection(config1.players, config1.imposters);
+                        const r2Selected = this.runSingleSelection(config2.players, config2.imposters);
+                        const r3Selected = this.runSingleSelection(config3.players, config3.imposters);
 
-                    // Check if matches Jen's pattern: selected in R1, NOT in R2, selected in R3
-                    if (r1Selected && !r2Selected && r3Selected) {
-                        matchingGames++;
+                        // Check if matches Jen's pattern: selected in R1, NOT in R2, selected in R3
+                        if (r1Selected && !r2Selected && r3Selected) {
+                            matchingGames++;
+                        }
+
+                        // Update progress
+                        if (i % updateInterval === 0 || i === totalGames - 1) {
+                            const progress = ((i + 1) / totalGames) * 100;
+                            document.getElementById('jen-story-progress-fill').style.width = progress + '%';
+                            document.getElementById('jen-story-current').textContent = (i + 1);
+                            await this.yield();
+                        }
                     }
 
-                    // Update progress
-                    if (i % updateInterval === 0 || i === totalGames - 1) {
-                        const progress = ((i + 1) / totalGames) * 100;
-                        document.getElementById('jen-story-progress-fill').style.width = progress + '%';
-                        document.getElementById('jen-story-current').textContent = (i + 1);
-                        await this.yield();
+                    // Calculate results
+                    const simPercent = (matchingGames / totalGames) * 100;
+                    const simOdds = matchingGames > 0 ? totalGames / matchingGames : null;
+
+                    // Display results
+                    document.getElementById('jen-story-progress').style.display = 'none';
+                    document.getElementById('jen-story-results').style.display = 'block';
+
+                    document.getElementById('jen-story-matches').textContent = matchingGames;
+                    document.getElementById('jen-story-games').textContent = totalGames;
+                    document.getElementById('jen-story-percent').textContent = `Percentage: ${simPercent.toFixed(2)}%`;
+                    document.getElementById('jen-story-sim-percent').textContent = simPercent.toFixed(2) + '%';
+                    document.getElementById('jen-story-sim-odds').textContent =
+                        simOdds !== null ? `(1 in ${Math.round(simOdds)})` : '(0 matches observed)';
+
+                    // Calculate theoretical
+                    const theoreticalP1 = config1.imposters / config1.players;
+                    const theoreticalP2Not = 1 - (config2.imposters / config2.players);
+                    const theoreticalP3 = config3.imposters / config3.players;
+                    const theoreticalCompound = theoreticalP1 * theoreticalP2Not * theoreticalP3;
+                    const theoreticalPercent = theoreticalCompound * 100;
+                    const theoreticalOdds = theoreticalCompound > 0 ? Math.round(1 / theoreticalCompound) : null;
+
+                    document.getElementById('jen-story-theory-percent').textContent = theoreticalPercent.toFixed(2) + '%';
+                    document.getElementById('jen-story-theory-odds').textContent =
+                        theoreticalOdds ? `(1 in ${theoreticalOdds})` : '(0% impossible)';
+
+                    // Verdict
+                    const diff = Math.abs(simPercent - theoreticalPercent);
+                    const verdictEl = document.getElementById('jen-story-verdict');
+
+                    if (diff < 0.5) {
+                        verdictEl.innerHTML = `✅ <strong>Perfect Validation!</strong> Full simulation (${simPercent.toFixed(2)}%) matches theory (${theoreticalPercent.toFixed(2)}%)`;
+                        verdictEl.style.color = '#22543D';
+                    } else if (diff < 1.5) {
+                        verdictEl.innerHTML = `✓ <strong>Validated!</strong> Full simulation (${simPercent.toFixed(2)}%) confirms theory (${theoreticalPercent.toFixed(2)}%)`;
+                        verdictEl.style.color = '#2F855A';
+                    } else {
+                        verdictEl.innerHTML = `⚠️ Difference: ${diff.toFixed(2)}%. Try 10,000+ games for better accuracy.`;
+                        verdictEl.style.color = '#7D6608';
                     }
-                }
-
-                // Calculate results
-                const simPercent = (matchingGames / totalGames) * 100;
-                const simOdds = matchingGames > 0 ? totalGames / matchingGames : Infinity;
-
-                // Display results
-                document.getElementById('jen-story-progress').style.display = 'none';
-                document.getElementById('jen-story-results').style.display = 'block';
-
-                document.getElementById('jen-story-matches').textContent = matchingGames;
-                document.getElementById('jen-story-games').textContent = totalGames;
-                document.getElementById('jen-story-percent').textContent = `Percentage: ${simPercent.toFixed(2)}%`;
-                document.getElementById('jen-story-sim-percent').textContent = simPercent.toFixed(2) + '%';
-                document.getElementById('jen-story-sim-odds').textContent = `(1 in ${Math.round(simOdds)})`;
-
-                // Calculate theoretical
-                const theoreticalP1 = config1.imposters / config1.players;
-                const theoreticalP2Not = 1 - (config2.imposters / config2.players);
-                const theoreticalP3 = config3.imposters / config3.players;
-                const theoreticalCompound = theoreticalP1 * theoreticalP2Not * theoreticalP3;
-                const theoreticalPercent = theoreticalCompound * 100;
-
-                // Verdict
-                const diff = Math.abs(simPercent - theoreticalPercent);
-                const verdictEl = document.getElementById('jen-story-verdict');
-
-                if (diff < 0.5) {
-                    verdictEl.innerHTML = `✅ <strong>Perfect Validation!</strong> Full simulation (${simPercent.toFixed(2)}%) matches theory (${theoreticalPercent.toFixed(2)}%)`;
-                    verdictEl.style.color = '#22543D';
-                } else if (diff < 1.5) {
-                    verdictEl.innerHTML = `✓ <strong>Validated!</strong> Full simulation (${simPercent.toFixed(2)}%) confirms theory (${theoreticalPercent.toFixed(2)}%)`;
-                    verdictEl.style.color = '#2F855A';
-                } else {
-                    verdictEl.innerHTML = `⚠️ Difference: ${diff.toFixed(2)}%. Try 10,000+ games for better accuracy.`;
-                    verdictEl.style.color = '#7D6608';
+                } finally {
+                    storyButtons.forEach((btn) => { btn.disabled = false; });
                 }
             },
 
@@ -1551,6 +1595,10 @@
                 }
 
                 document.getElementById('comparison-section').style.display = 'none';
+                document.getElementById('pattern-analysis').style.display = 'none';
+                document.getElementById('jen-story-simulation').style.display = 'none';
+                document.getElementById('jen-story-results').style.display = 'none';
+                document.getElementById('jen-story-progress').style.display = 'none';
                 if (this.comparisonChart) {
                     this.comparisonChart.destroy();
                 }

@@ -468,3 +468,95 @@ body {
 .site-footer a:hover {
   color: var(--color-neon-magenta);
 }
+
+/* Preset bar, model strategy select, and System 1 toggle */
+.preset-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: var(--space-3);
+}
+
+.preset-label {
+  font-family: var(--font-display);
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.preset-chip {
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-border-glass);
+  color: var(--color-text-primary);
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.preset-chip:hover,
+.preset-chip.active {
+  border-color: var(--color-neon-cyan);
+  color: var(--color-neon-cyan);
+  background: rgba(0, 217, 255, 0.12);
+}
+
+.form-group select {
+  padding: var(--space-1) var(--space-2);
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-border-glass);
+  border-radius: var(--radius-sm);
+  font-size: 0.9rem;
+  color: var(--color-text-primary);
+  font-family: var(--font-body);
+  flex: 1;
+  min-width: 0;
+}
+
+.form-group select:focus {
+  outline: none;
+  border-color: var(--color-neon-cyan);
+  box-shadow: var(--shadow-cyan);
+}
+
+.system1-toggle-group {
+  grid-column: 1 / -1;
+}
+
+.checkbox-inline {
+  display: flex !important;
+  align-items: center;
+  gap: 8px;
+  text-transform: none !important;
+  letter-spacing: normal !important;
+  color: var(--color-text-primary) !important;
+  font-family: var(--font-body) !important;
+  font-size: 0.9rem !important;
+  cursor: pointer;
+}
+
+.checkbox-inline input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--color-neon-cyan);
+}
+
+.system1-status-ready {
+  color: #06ffa5;
+  font-size: 0.82rem;
+}
+
+.system1-status-muted {
+  color: var(--color-text-muted);
+  font-size: 0.82rem;
+}
+
+.start-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+}

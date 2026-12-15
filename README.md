@@ -45,9 +45,9 @@ The entire project was built using Claude Code, demonstrating what's possible wh
 
 **The Imposter Experiment** features two complementary tools:
 
-### Statistical Modeling Page (`index.html`)
+### Statistical Modeling Page (`ai_game_simulation/frontend/public/simulator.html`)
 
-Interactive probability simulator demonstrating the Law of Large Numbers through the "Jen scenario" - analyzing whether getting selected as imposter 2 out of 3 times is luck or random chance.
+Interactive probability simulator served at `/simulator`, demonstrating the Law of Large Numbers through Jen's exact 3-round sequence (`Selected`, `Not Selected`, `Selected` -> `1.61%` probability).
 
 Instead of solving probability with formulas, Monte Carlo runs the experiment thousands of times until patterns emerge - flip a coin 10 times and you might get 7 heads, flip it 10,000 times and you'll get almost exactly 50%.
 
@@ -62,7 +62,8 @@ Instead of solving probability with formulas, Monte Carlo runs the experiment th
 Watch independent AI agents play the actual imposter game with real-time observation of their strategic reasoning.
 
 **Key Features:**
-- Multiple LLM models playing simultaneously (Claude, Gemini, GPT-4, Qwen)
+- Multiple System 2 LLM models playing simultaneously (Gemini, GPT-4o Mini, Claude, Qwen)
+- **System 1 Referee & Live Suspicion Radar** powered by Google's **Gemini Decisions API** (`gemini-decision-1`): evaluates clue craft (`score`), giveaway risk (`noul`), and calibrated per-player imposter probabilities (`noul` + `choice`) in a single ~200ms forward pass with **zero output tokens**
 - Real-time event streaming via Server-Sent Events (SSE)
 - Observable "inner monologue" showing AI reasoning
 - CLI and web-based interfaces
@@ -80,13 +81,10 @@ Watch independent AI agents play the actual imposter game with real-time observa
 
 ### Statistical Modeling Page
 
-```bash
-# No build required - open directly in browser
-open index.html
+The simulator is served directly by the consolidated FastAPI app at `/simulator`, or you can open the standalone HTML file locally:
 
-# Or serve with any static server
-python -m http.server 8000
-# Then visit http://localhost:8000
+```bash
+open ai_game_simulation/frontend/public/simulator.html
 ```
 
 **Usage:**
@@ -121,14 +119,13 @@ python cli_game.py --word beach --category nature --players 6 --imposters 3 --vo
 
 **Run with Mixed Models:**
 ```bash
-python cli_game.py --word ocean --category nature --players 6 --imposters 2 --models llama,llama,haiku,haiku,gemini,gpt4-mini
+python cli_game.py --word ocean --category nature --players 6 --imposters 2 --models gemini-3,gemini-2.5,gpt4o-mini,gpt4o-mini,haiku,qwen-coder
 ```
 
 **Web Interface:**
 ```bash
-# Terminal 1: Start backend
-cd ai_game_simulation/src/api
-uvicorn main:app --reload --port 8000
+# Terminal 1: Start backend (from ai_game_simulation/)
+uvicorn src.api.main:app --reload --port 8000
 
 # Terminal 2: Start frontend
 cd ai_game_simulation/frontend
@@ -150,8 +147,9 @@ Then visit `http://localhost:5173`
 **The Question:** Is getting imposter 2 out of 3 times lucky, unlucky, or just random?
 
 **The Math:**
-- Probability: 1.61% (or 1 in 62)
-- Formula: `(3/17) * (14/17) * (2/18) * 3 = 0.0161`
+- Probability of Jen's exact ordered sequence (Selected in Round 1, Not Selected in Round 2, Selected in Round 3): **1.61%** (about 1 in 62)
+- Formula: `(3/17) * (14/17) * (2/18) = 0.01615` (1.61%)
+- Probability of being selected in **any** 2 of the 3 rounds: **6.00%** (about 1 in 17)
 
 ### Educational Goals
 
@@ -184,11 +182,10 @@ Watch AI agents play social deduction game with real strategic reasoning.
    - One player eliminated per voting round
 4. **Results**: Did the group catch the imposters?
 
-**AI Architecture:**
-- Each player is independent LLM agent with own context
-- Structured JSON output via Pydantic schemas
-- Event-driven design with SSE streaming
-- Observable "thinking" shows AI reasoning process
+**AI Architecture (System 1 + System 2):**
+- **System 2 Players (OpenRouter):** Each player is an independent generative LLM agent writing structured JSON (`ClueResponse`, `SingleVoteResponse`) with visible inner monologue (~2-5s per turn, hundreds of output tokens).
+- **System 1 Referee & Live Suspicion Radar (Google Gemini Decisions API, `gemini-decision-1`):** After every clue, a single closed-set forward pass evaluates clue craft (`score`), giveaway risk (`noul`), and calibrated per-player imposter probabilities (`noul` + `choice`) in ~150-250ms with **0 output tokens**. At the end of the game, the reveal modal scores System 1's pre-vote picks head-to-head against the System 2 players' votes.
+- Event-driven design with SSE streaming and SQLite game persistence.
 
 ### AI Models: The "Brains" Behind the Players
 
@@ -257,8 +254,8 @@ Fun fact: We tested models from 10 different companies across 4 continents. AI i
 
 **Frontend** (React/TypeScript):
 - Event-driven UI (state derived from SSE stream)
-- Components: PlayerCircle, InnerMonologue, ClueDisplay, GameControls
-- Real-time observation of AI reasoning
+- Components: `TheaterStage` (with live System 1 Suspicion Radar), `GameControls`, `ImposterReveal`
+- Real-time observation of AI reasoning and calibrated probability tracking
 
 **Data Flow:**
 ```
@@ -269,22 +266,28 @@ GameEngine -> Events -> SSE Stream -> Frontend -> Derived State -> UI
 
 ## The Mathematics
 
-### Binomial Probability (Statistical Modeling)
+### Compound Probability (Statistical Modeling)
 
-For selecting exactly 2 imposters across 3 rounds:
+Round selection probabilities:
+- `p1 = 3/17 = 0.1765`
+- `p2 = 3/17 = 0.1765` (so `1 - p2 = 14/17 = 0.8235`)
+- `p3 = 2/18 = 0.1111`
+
+For Jen's **specific ordered sequence** (Selected in Round 1, Not Selected in Round 2, Selected in Round 3 — what the simulator models):
 
 ```
-P(X=2) = P(1,2 only) + P(1,3 only) + P(2,3 only)
+P(Yes, No, Yes) = (3/17) * (14/17) * (2/18)
+                = 0.1765 * 0.8235 * 0.1111
+                = 0.01615 (1.61%, or about 1 in 62)
+```
 
-Round probabilities:
-- p1 = 3/17 = 0.176
-- p2 = 3/17 = 0.176
-- p3 = 2/18 = 0.111
+For being selected in **any 2 of the 3 rounds** (summing all three 2-of-3 sequences):
 
-P(X=2) = [0.176 * 0.176 * 0.889] +
-         [0.176 * 0.824 * 0.111] +
-         [0.824 * 0.176 * 0.111]
-       = 0.0161 (1.61%)
+```
+P(X=2) = P(Yes, Yes, No) + P(Yes, No, Yes) + P(No, Yes, Yes)
+       = (3/17 * 3/17 * 16/18) + (3/17 * 14/17 * 2/18) + (14/17 * 3/17 * 2/18)
+       = 0.02768 + 0.01615 + 0.01615
+       = 0.05998 (6.00%, or about 1 in 17)
 ```
 
 **Why this works:**
@@ -326,8 +329,9 @@ P(X=2) = [0.176 * 0.176 * 0.889] +
 Create `ai_game_simulation/.env`:
 ```
 OPENROUTER_API_KEY=sk-or-v1-your-key-here
+GEMINI_API_KEY=your-google-ai-studio-key-optional
 DATABASE_PATH=./data/games.db
-DEFAULT_MODEL=meta-llama/llama-3.1-8b-instruct
+DEFAULT_MODEL=gemini-3
 LOG_LEVEL=INFO
 ```
 

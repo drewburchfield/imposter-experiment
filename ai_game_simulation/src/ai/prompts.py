@@ -3,7 +3,7 @@ Prompt templates for AI players.
 Separate prompts for imposters vs non-imposters to create information asymmetry.
 """
 
-from typing import List, Dict, Optional
+from typing import Dict, List, Optional
 from .schemas import PlayerRole
 
 
@@ -73,7 +73,7 @@ WHY CONFIDENCE MATTERS:
 - Non-imposters give natural, specific clues. You should too.
 
 AVOID:
-- Never say your guessed word directly! If it IS the secret word, you're instantly eliminated.
+- Never say your guessed word directly! If it happens to be the secret word, everyone will immediately know you didn't know the word and vote you out.
 - Generic category words (dead giveaway)
 
 BLEND IN:
@@ -94,28 +94,14 @@ def build_clue_prompt(
     current_round: int,
     previous_clues: List[Dict],
     word: Optional[str],
-    category: str
+    category: str,
 ) -> str:
-    """
-    Build the user prompt for clue generation.
-
-    Args:
-        player_id: This player's ID
-        role: Imposter or non-imposter
-        current_round: Current round number
-        previous_clues: List of {round, player_id, clue} dicts
-        word: The secret word (None for imposters)
-        category: Word category
-    """
-
-    # Format previous clues - ONLY show the clue words (not thinking!)
-    # Players shouldn't see each other's inner thoughts, just what they said
-    clue_history = ""
+    """Build the user prompt for clue generation."""
     if previous_clues:
-        clue_history = "\n".join([
+        clue_history = "\n".join(
             f"Round {c['round']} - {c['player_id']}: \"{c['clue']}\""
             for c in previous_clues
-        ])
+        )
     else:
         clue_history = "No clues given yet - you're going first!"
 
@@ -131,8 +117,9 @@ Take a look at the clues so far and think through:
 - Does anyone seem off? Any clue that's too generic or doesn't quite fit "{word}"?
 - What picture are the existing clues painting? If they're starting to point toward "{word}", your clue should come from a completely different angle. Don't complete the pattern.
 - Pick something that's genuinely true about "{word}" but could also fit many other things. The more ambiguous your clue is on its own, the better.
+- Do not repeat any clue already on the board.
 
-Give a one-word clue that's true about "{word}" but doesn't narrow things down.
+Give a unique one-word clue that's true about "{word}" but doesn't narrow things down.
 
 Respond with JSON:
 {{
@@ -141,8 +128,7 @@ Respond with JSON:
   "confidence": 85
 }}"""
 
-    else:  # Imposter
-        return f"""=== Round {current_round} ===
+    return f"""=== Round {current_round} ===
 
 Clues so far:
 {clue_history}
@@ -155,7 +141,7 @@ Look at the clues. What word in "{category}" would connect them?
 - Which clue feels most specific or revealing?
 - What are your top guesses?
 
-Once you have a guess, give a clue that fits it. Be specific, not vague. A confident wrong guess looks better than obvious hedging.
+Once you have a guess, give a unique one-word clue that fits it. Do not repeat any clue already on the board. Be specific, not vague. A confident wrong guess looks better than obvious hedging.
 
 Anyone else seem like they might be faking it too? Note it.
 
@@ -165,107 +151,6 @@ Respond with JSON:
   "clue": "one-word",
   "word_hypothesis": "your-best-guess",
   "confidence": 70
-}}"""
-
-
-# ============================================
-# VOTING PROMPTS
-# ============================================
-#
-# DESIGN NOTE: Word Revelation Asymmetry During Voting
-# =====================================================
-# Non-imposters SEE the secret word revealed during voting (line ~298).
-# Imposters do NOT see the word during voting (line ~321).
-#
-# This is INTENTIONAL and mirrors authentic social deduction games:
-# - Non-imposters need to do "forensic analysis" to identify who truly knew the word
-# - They can now evaluate: "Given the word was X, whose clues make sense vs seem like guessing?"
-# - Imposters must vote "blind" - they still don't know the word and must vote strategically
-#
-# This creates authentic asymmetry where knowing players have an advantage in detection,
-# while imposters must rely on behavioral analysis and deflection strategies.
-#
-# See also: build_single_vote_prompt() which uses the same pattern for sequential voting.
-
-def build_voting_prompt(
-    player_id: str,
-    role: PlayerRole,
-    all_clues: List[Dict],
-    num_imposters: int,
-    word: str,
-    category: str
-) -> str:
-    """
-    Build the voting prompt for imposter detection.
-
-    Args:
-        player_id: This player's ID
-        role: Imposter or non-imposter
-        all_clues: Complete clue history
-        num_imposters: Number of imposters to identify
-        word: The secret word (revealed for voting analysis)
-        category: Word category
-    """
-
-    # Format all clues by round
-    clue_text = ""
-    rounds = {}
-    for clue in all_clues:
-        round_num = clue['round']
-        if round_num not in rounds:
-            rounds[round_num] = []
-        rounds[round_num].append(clue)
-
-    for round_num in sorted(rounds.keys()):
-        clue_text += f"\n=== ROUND {round_num} ===\n"
-        for clue in rounds[round_num]:
-            clue_text += f"{clue['player_id']}: \"{clue['clue']}\"\n"
-
-    # Build role-specific voting instructions
-    if role == PlayerRole.NON_IMPOSTER:
-        word_context = f"""
-The word was: "{word}"
-
-Now that you know the word, look back at each player's clues.
-- Whose clues genuinely connect to "{word}"? Those players probably knew it.
-- Whose clues feel generic, like they could fit lots of things in "{category}"?
-- Did anyone's clue not quite fit "{word}" - like they were guessing a different word?
-- Who followed the pattern without adding anything original?
-
-Trust your gut. Who was faking it?
-"""
-    else:  # IMPOSTER
-        word_context = f"""
-You still don't know the word (only the category: "{category}").
-
-Vote strategically:
-- By now you should have a guess about the word
-- Look for other players who seemed uncertain or gave vague clues
-- Vote confidently - real players are decisive
-- Avoid voting for someone whose clues were clearly specific and creative
-"""
-
-    return f"""=== VOTE - Who are the imposters? ===
-
-Category: {category}
-Rounds played: {len(rounds)}
-
-All clues:
-{clue_text}
-
-{word_context}
-
-Vote for the {num_imposters} player(s) most likely to be imposters.
-
-Respond with JSON:
-{{
-  "thinking": "Walk through the evidence. For each player you're voting for, point to which clue(s) made them suspicious and why. (300 words max)",
-  "votes": ["Player_X", "Player_Y"],
-  "confidence": 75,
-  "reasoning_per_player": {{
-    "Player_X": "Brief reason this player seemed like an imposter",
-    "Player_Y": "Brief reason this player seemed like an imposter"
-  }}
 }}"""
 
 
@@ -282,40 +167,27 @@ def build_single_vote_prompt(
     eliminated_players: List[str],
     previous_votes_this_round: List[Dict],
     word: str,
-    category: str
+    category: str,
+    active_players: Optional[List[str]] = None,
 ) -> str:
     """
     Build prompt for sequential voting - one elimination at a time.
 
-    Args:
-        player_id: This player's ID
-        role: Imposter or non-imposter
-        all_clues: Complete clue history
-        voting_round: Which voting round (1, 2, etc.)
-        total_voting_rounds: Total eliminations needed
-        eliminated_players: Already eliminated player IDs
-        previous_votes_this_round: Votes cast so far this round [{player_id, vote, reasoning}]
-        word: The secret word
-        category: Word category
+    Non-imposters see the secret word for forensic analysis; imposters still
+    do not know the secret word and vote strategically.
     """
-
-    # Format clue history
     clue_text = ""
-    rounds = {}
+    rounds: Dict[int, List[Dict]] = {}
     for clue in all_clues:
-        round_num = clue['round']
-        if round_num not in rounds:
-            rounds[round_num] = []
-        rounds[round_num].append(clue)
+        round_num = clue["round"]
+        rounds.setdefault(round_num, []).append(clue)
 
     for round_num in sorted(rounds.keys()):
         clue_text += f"\n=== ROUND {round_num} ===\n"
         for clue in rounds[round_num]:
-            eliminated_marker = " ❌ ELIMINATED" if clue['player_id'] in eliminated_players else ""
+            eliminated_marker = " ❌ ELIMINATED" if clue["player_id"] in eliminated_players else ""
             clue_text += f"{clue['player_id']}: \"{clue['clue']}\"{eliminated_marker}\n"
 
-    # Format previous votes this round
-    votes_so_far = ""
     if previous_votes_this_round:
         votes_so_far = "\nVotes cast this round:\n"
         for v in previous_votes_this_round:
@@ -323,16 +195,17 @@ def build_single_vote_prompt(
     else:
         votes_so_far = "\nYou're among the first to vote this round.\n"
 
-    # Eliminated status
     eliminated_text = ""
     if eliminated_players:
         eliminated_text = f"\nAlready eliminated: {', '.join(eliminated_players)}\n"
 
-    # Remaining suspects (exclude self and eliminated)
-    all_player_ids = list(set(c['player_id'] for c in all_clues))
-    remaining = [p for p in all_player_ids if p not in eliminated_players and p != player_id]
+    # Prefer explicit active_players list so players with skipped clues are never dropped
+    if active_players is not None:
+        remaining = [p for p in active_players if p not in eliminated_players and p != player_id]
+    else:
+        seen = list(dict.fromkeys(c["player_id"] for c in all_clues))
+        remaining = [p for p in seen if p not in eliminated_players and p != player_id]
 
-    # Role-specific context
     if role == PlayerRole.NON_IMPOSTER:
         role_context = f"""
 The secret word was: "{word}"
@@ -359,9 +232,9 @@ All clues:
 {votes_so_far}
 {role_context}
 
-Remaining players: {', '.join(remaining)}
+Remaining players you can vote for: {', '.join(remaining)}
 
-Vote for ONE player to eliminate.
+Vote for ONE player from the remaining list above to eliminate (you cannot vote for yourself).
 
 Consider:
 - Whose clues were most suspicious?
@@ -374,55 +247,3 @@ Respond with JSON:
   "reasoning": "One sentence explaining your vote",
   "confidence": 75
 }}"""
-
-
-# ============================================
-# DISCUSSION PROMPTS (Optional Phase)
-# ============================================
-
-def build_discussion_prompt(
-    player_id: str,
-    role: PlayerRole,
-    all_clues: List[Dict],
-    previous_discussion: List[Dict],
-    word: Optional[str],
-    category: str
-) -> str:
-    """Build prompt for discussion phase where players share suspicions."""
-
-    clue_summary = "\n".join([
-        f"R{c['round']}-{c['player_id']}: {c['clue']}"
-        for c in all_clues[-10:]  # Last 10 clues for context
-    ])
-
-    discussion_so_far = ""
-    if previous_discussion:
-        discussion_so_far = "\n".join([
-            f"{d['player_id']}: {d['message']}"
-            for d in previous_discussion[-5:]  # Last 5 messages
-        ])
-    else:
-        discussion_so_far = "No discussion yet"
-
-    prompt_intro = "=== DISCUSSION PHASE ===\n\n"
-
-    if role == PlayerRole.NON_IMPOSTER:
-        prompt_intro += f"You know the word is \"{word}\". Use this knowledge to identify who doesn't seem to know it.\n\n"
-    else:
-        prompt_intro += f"You don't know the word (only that it's in \"{category}\"). Blend in and deflect suspicion!\n\n"
-
-    return f"""{prompt_intro}Recent clues:
-{clue_summary}
-
-Discussion so far:
-{discussion_so_far}
-
-Share ONE observation or suspicion (1-2 sentences):
-- Who seems suspicious to you?
-- What patterns do you notice?
-- What are you confident/uncertain about?
-
-Respond with JSON containing:
-- "thinking": Your internal reasoning about what to say
-- "message": Your public statement to other players (keep it brief!)
-- "confidence": How confident you are in this statement (0-100)"""
