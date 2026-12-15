@@ -97,7 +97,10 @@ class NanoBananaArtist:
         if self.gemini_api_key and not self.prefer_vibe_proxy:
             try:
                 from google import genai
-                self._genai_client = genai.Client(api_key=self.gemini_api_key)
+                self._genai_client = genai.Client(
+                    api_key=self.gemini_api_key,
+                    http_options={"api_version": "v1beta"},
+                )
                 logger.info("Nano Banana 3 artist initialized via google-genai (%s)", self.model)
             except Exception as exc:
                 logger.warning("Failed to initialize google-genai for Nano Banana 3: %s", exc)
