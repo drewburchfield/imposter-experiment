@@ -45,6 +45,7 @@ function createInitialState(gameId: string | null): StreamSessionState {
 function isContentEvent(event: GameEvent): boolean {
   return (
     event.type === 'clue' ||
+    event.type === 'cross_exam' ||
     event.type === 'vote' ||
     event.type === 'elimination' ||
     event.type === 'discussion'
@@ -56,7 +57,7 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
     createInitialState(gameId)
   );
   const [isPlaying, setIsPlaying] = useState(true);
-  const [speed, setSpeed] = useState(0.5);
+  const [speed, setSpeed] = useState(1.0);
 
   // When gameId changes (including reset to null), read fresh empty state immediately
   const activeState =
@@ -169,15 +170,17 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
     if (activeState.displayedEvents.length === 0) {
       delay = 0;
     } else if (nextEvent.type === 'clue') {
-      delay = Math.max(0, lastContentDisplayTimeRef.current + 4000 / speed - now);
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 2600 / speed - now);
+    } else if (nextEvent.type === 'cross_exam') {
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 3600 / speed - now);
     } else if (nextEvent.type === 'vote') {
-      delay = Math.max(0, lastContentDisplayTimeRef.current + 3500 / speed - now);
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 2400 / speed - now);
     } else if (nextEvent.type === 'elimination') {
-      delay = Math.max(0, lastContentDisplayTimeRef.current + 3000 / speed - now);
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 2600 / speed - now);
     } else if (nextEvent.type === 'discussion') {
-      delay = Math.max(0, lastContentDisplayTimeRef.current + 2800 / speed - now);
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 2400 / speed - now);
     } else if (nextEvent.type === 'game_complete') {
-      delay = Math.max(0, lastContentDisplayTimeRef.current + 2000 / speed - now);
+      delay = Math.max(0, lastContentDisplayTimeRef.current + 1500 / speed - now);
     } else if (nextEvent.type === 'system1_analysis' || nextEvent.type === 'visual_artifact') {
       delay = 40;
     } else {

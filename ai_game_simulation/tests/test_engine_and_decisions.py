@@ -7,10 +7,18 @@ import pytest
 from src.ai.decisions import GeminiDecisionsClient, System1ClueEvaluation
 from src.ai.nano_banana import GeneratedArtwork, NanoBananaArtist
 from src.ai.openrouter_sdk import AVAILABLE_MODELS, extract_json_object, is_valid_model_key
-from src.ai.schemas import ClueResponse, PlayerRole, PostGameReaction, SingleVoteResponse
+from src.ai.schemas import (
+    ClueResponse,
+    CrossExamDefenseResponse,
+    CrossExamQuestionResponse,
+    PlayerRole,
+    PostGameReaction,
+    SingleVoteResponse,
+)
 from src.game_engine.engine import GameConfig, GameEngine
 from src.game_engine.history import GameHistory, init_database
 from src.game_engine.player import AIPlayer, GameContext
+from src.game_engine.roster import get_default_archetypes
 from src.game_engine.validation import validate_clue
 
 
@@ -73,6 +81,27 @@ class FakeOpenRouterClient:
                 ),
                 "haiku",
                 1900,
+            )
+
+        if response_format is CrossExamQuestionResponse:
+            return (
+                CrossExamQuestionResponse(
+                    thinking="Probing whether their vague clue actually connects to the secret word.",
+                    question="Why did you give such a broad clue when everyone else got specific?",
+                ),
+                "gemini-3",
+                1100,
+            )
+
+        if response_format is CrossExamDefenseResponse:
+            return (
+                CrossExamDefenseResponse(
+                    thinking="Defending calmly and pointing attention elsewhere.",
+                    reply="I did not want to hand the word to the imposter on turn one.",
+                    word_hypothesis="ocean",
+                ),
+                "haiku",
+                1200,
             )
 
         if response_format is PostGameReaction:
@@ -381,6 +410,7 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     assert event_types[-1] == "game_complete"
     assert event_types.count("clue") == 4
     assert event_types.count("system1_analysis") == 4
+    assert event_types.count("cross_exam") == 2
     assert event_types.count("vote") == 4
     assert event_types.count("elimination") == 1
     assert event_types.count("discussion") == 4
@@ -390,7 +420,7 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     assert result.system1_summary["total_calls"] == 4
     assert result.visual_artifacts and len(result.visual_artifacts) == 2
 
-    # Verify SQLite persistence round-trip actually saved game, actions, discussion, visuals, and result
+    # Verify SQLite persistence round-trip actually saved game, actions, cross-exam, discussion, visuals, and result
     loaded = GameHistory.load_game("game-test-1", db_path=db_file)
     assert loaded is not None
     assert loaded["game"]["word"] == "beach"
@@ -398,6 +428,7 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     action_types = [a["action_type"] for a in loaded["actions"]]
     assert action_types.count("clue") == 4
     assert action_types.count("system1_analysis") == 4
+    assert action_types.count("cross_exam") == 2
     assert action_types.count("vote") == 4
     assert action_types.count("discussion") == 4
     assert action_types.count("visual_artifact") == 2
@@ -439,3 +470,19 @@ async def test_game_stops_before_voting_when_civilian_reveals_secret_word():
     assert "vote" not in event_types
     assert event_types[-1] == "game_complete"
     assert result.early_end_reason is not None
+
+
+def test_skill_disparity_scales_only_as_player_count_increases():
+    # 4-5 players: strictly balanced (all sharp, zero disparity)
+    assert get_default_archetypes(4) == ["sharp", "sharp", "sharp", "sharp"]
+    assert get_default_archetypes(5) == ["sharp", "sharp", "sharp", "sharp", "sharp"]
+
+    # 6-7 players: subtle mix (only sharp + casual)
+    six = get_default_archetypes(6)
+    assert len(six) == 6
+    assert set(six) == {"sharp", "casual"}
+
+    # 8-12 players: full party-table spread including wildcard and rookie
+    eight = get_default_archetypes(8)
+    assert len(eight) == 8
+    assert {"sharp", "casual", "wildcard", "rookie"}.issubset(set(eight))

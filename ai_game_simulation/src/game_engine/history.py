@@ -236,6 +236,27 @@ class GameHistory:
                     ),
                 )
 
+    def save_cross_exam(self, cross_exam_event: Dict[str, Any]) -> None:
+        """Record a Hot Seat pre-vote cross-examination exchange."""
+        self.add_event("cross_exam", cross_exam_event, cross_exam_event.get("target_id"))
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        cross_exam_event.get("exchange_index"),
+                        cross_exam_event.get("target_id", "unknown"),
+                        cross_exam_event.get("target_model", "unknown"),
+                        cross_exam_event.get("target_role", "unknown"),
+                        "cross_exam",
+                        json.dumps(cross_exam_event),
+                    ),
+                )
+
     def save_discussion(self, discussion_event: Dict[str, Any]) -> None:
         """Record a post-game table talk reaction."""
         self.add_event("discussion", discussion_event, discussion_event.get("player_id"))

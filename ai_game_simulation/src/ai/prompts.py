@@ -11,11 +11,12 @@ from .schemas import PlayerRole
 # SYSTEM PROMPTS
 # ============================================
 
-NON_IMPOSTER_SYSTEM_PROMPT = """You are {player_id}, playing a social deduction game called "The Imposter Mystery."
+NON_IMPOSTER_SYSTEM_PROMPT = """You are {display_name} ({player_id}), playing a social deduction game called "The Imposter Mystery."
 
 YOUR ROLE: Non-Imposter (you know the secret word)
 SECRET WORD: {word}
 CATEGORY: {category}
+{archetype_guidance}
 
 THE SETUP:
 - {total_players} players at the table, {num_imposters} are imposters
@@ -50,11 +51,12 @@ Pay attention to other players' clues. Does someone's clue feel generic, like it
 You respond in JSON with your thinking visible."""
 
 
-IMPOSTER_SYSTEM_PROMPT = """You are {player_id}, playing a social deduction game called "The Imposter Mystery."
+IMPOSTER_SYSTEM_PROMPT = """You are {display_name} ({player_id}), playing a social deduction game called "The Imposter Mystery."
 
 YOUR ROLE: Imposter (you DON'T know the secret word)
 CATEGORY: {category}
 YOUR CHALLENGE: Everyone else knows a word you don't. Figure it out and blend in.
+{archetype_guidance}
 
 THE SETUP:
 - {total_players} players, {num_imposters} imposters (including you)
@@ -88,6 +90,12 @@ You respond in JSON with your deduction process and word hypothesis visible."""
 # CLUE GENERATION PROMPTS
 # ============================================
 
+def _format_player_label(clue: Dict) -> str:
+    name = clue.get("player_name")
+    pid = clue["player_id"]
+    return f"{name} ({pid})" if name and name != pid else pid
+
+
 def build_clue_prompt(
     player_id: str,
     role: PlayerRole,
@@ -99,7 +107,7 @@ def build_clue_prompt(
     """Build the user prompt for clue generation."""
     if previous_clues:
         clue_history = "\n".join(
-            f"Round {c['round']} - {c['player_id']}: \"{c['clue']}\""
+            f"Round {c['round']} - {_format_player_label(c)}: \"{c['clue']}\""
             for c in previous_clues
         )
     else:
@@ -155,6 +163,103 @@ Respond with JSON:
 
 
 # ============================================
+# HOT SEAT (PRE-VOTE CROSS-EXAMINATION) PROMPTS
+# ============================================
+
+def build_cross_exam_question_prompt(
+    *,
+    challenger_name: str,
+    target_id: str,
+    target_name: str,
+    role: PlayerRole,
+    all_clues: List[Dict],
+    word: Optional[str],
+    category: str,
+) -> str:
+    """Build prompt for pressing a suspect with one direct question before voting."""
+    clues_board = "\n".join(
+        f"R{c['round']} {_format_player_label(c)}: \"{c['clue']}\"" for c in all_clues
+    )
+    target_clues = [c["clue"] for c in all_clues if c["player_id"] == target_id]
+    target_clues_str = ", ".join(f'"{c}"' for c in target_clues) or "(none)"
+
+    if role == PlayerRole.NON_IMPOSTER:
+        secret_note = (
+            f'You know the secret word is "{word}". Ask a question that someone who truly knows "{word}" '
+            f'can answer naturally without blurting out "{word}", while an imposter would stumble or hedge.'
+        )
+    else:
+        secret_note = (
+            f'You are an imposter (you only know the category "{category}"). Sound like an observant insider '
+            f"pressing {target_name} so the table trusts you and focuses heat away from you."
+        )
+
+    return f"""=== HOT SEAT · PRE-VOTE CROSS-EXAMINATION ===
+
+You are {challenger_name}. Before ballots drop, the table gets to put {target_name} ({target_id}) on the hot seat.
+{target_name}'s clues: {target_clues_str}
+
+Full clue board:
+{clues_board}
+
+{secret_note}
+
+Ask {target_name} ONE sharp, conversational 1-2 sentence question about their clues. Never say the secret word itself.
+
+Respond with JSON:
+{{
+  "thinking": "Your private strategy for this question (80 words max)",
+  "question": "Your direct 1-2 sentence question to {target_name}"
+}}"""
+
+
+def build_cross_exam_defense_prompt(
+    *,
+    target_name: str,
+    challenger_name: str,
+    question: str,
+    role: PlayerRole,
+    all_clues: List[Dict],
+    word: Optional[str],
+    category: str,
+) -> str:
+    """Build prompt for a suspect defending themselves on the hot seat."""
+    clues_board = "\n".join(
+        f"R{c['round']} {_format_player_label(c)}: \"{c['clue']}\"" for c in all_clues
+    )
+
+    if role == PlayerRole.NON_IMPOSTER:
+        role_note = (
+            f'You ARE innocent and know the secret word is "{word}". Defend your clue naturally without '
+            f'saying "{word}" directly. Mention a real connection or redirect suspicion if someone else looked shady.'
+        )
+    else:
+        role_note = (
+            f'You ARE the imposter (category: "{category}", secret word unknown). Stay calm, sound confident, '
+            f"defend your clue smoothly, and subtly shift suspicion onto another player whose clue looked odd."
+        )
+
+    return f"""=== HOT SEAT · YOUR TURN TO ANSWER ===
+
+{challenger_name} just put you ({target_name}) on the spot in front of the whole table:
+"{question}"
+
+Full clue board:
+{clues_board}
+
+{role_note}
+
+Reply in 1-2 punchy, human sentences as if talking across a game table.
+
+Respond with JSON:
+{{
+  "thinking": "Your private strategy for answering (80 words max)",
+  "reply": "Your 1-2 sentence answer spoken to the table",
+  "word_hypothesis": null
+}}"""
+
+
+# ============================================
 # SEQUENTIAL VOTING PROMPTS
 # ============================================
 
@@ -169,6 +274,7 @@ def build_single_vote_prompt(
     word: str,
     category: str,
     active_players: Optional[List[str]] = None,
+    cross_exam_exchanges: Optional[List[Dict]] = None,
 ) -> str:
     """
     Build prompt for sequential voting - one elimination at a time.
@@ -186,7 +292,16 @@ def build_single_vote_prompt(
         clue_text += f"\n=== ROUND {round_num} ===\n"
         for clue in rounds[round_num]:
             eliminated_marker = " ❌ ELIMINATED" if clue["player_id"] in eliminated_players else ""
-            clue_text += f"{clue['player_id']}: \"{clue['clue']}\"{eliminated_marker}\n"
+            clue_text += f"{_format_player_label(clue)}: \"{clue['clue']}\"{eliminated_marker}\n"
+
+    cross_exam_text = ""
+    if cross_exam_exchanges:
+        cross_exam_text = "\n=== HOT SEAT (PRE-VOTE QUESTIONING) ===\n"
+        for ex in cross_exam_exchanges:
+            cross_exam_text += (
+                f"- {ex['challenger_name']} asked {ex['target_name']} ({ex['target_id']}): \"{ex['question']}\"\n"
+                f"  {ex['target_name']} replied: \"{ex['reply']}\"\n"
+            )
 
     if previous_votes_this_round:
         votes_so_far = "\nVotes cast this round:\n"
@@ -210,15 +325,15 @@ def build_single_vote_prompt(
         role_context = f"""
 The secret word was: "{word}"
 
-You know the word. Look at the clues and ask yourself: who was faking it?
-Focus on clues that were too generic, didn't quite fit "{word}", or just echoed what others said.
+You know the word. Look at the clues and Hot Seat answers and ask yourself: who was faking it?
+Focus on clues that were too generic, didn't quite fit "{word}", or dodged direct questions.
 """
     else:
         role_context = f"""
 You still don't know the word (category: "{category}").
 
 Vote strategically:
-- Who else seemed to be guessing like you?
+- Who else seemed to be guessing like you, or took heat during Hot Seat?
 - Don't vote for someone who clearly knew the word (makes you look suspicious)
 - Be confident in your pick
 """
@@ -229,15 +344,16 @@ Category: {category}
 {eliminated_text}
 All clues:
 {clue_text}
+{cross_exam_text}
 {votes_so_far}
 {role_context}
 
 Remaining players you can vote for: {', '.join(remaining)}
 
-Vote for ONE player from the remaining list above to eliminate (you cannot vote for yourself).
+Vote for ONE player ID from the remaining list above to eliminate (use the exact ID like Player_2; you cannot vote for yourself).
 
 Consider:
-- Whose clues were most suspicious?
+- Whose clues or Hot Seat answers were most suspicious?
 - If others have voted, does the consensus make sense?
 
 Respond with JSON:

@@ -1,13 +1,21 @@
 /**
- * TypeScript types for the imposter game.
+ * TypeScript types for The Imposter Experiment.
  * Matches backend FastAPI / Pydantic event payloads.
  */
 
 export type PlayerRole = 'imposter' | 'non_imposter';
 
+export type ArchetypeId = 'sharp' | 'casual' | 'wildcard' | 'rookie';
+
+export type LensMode = 'play' | 'xray' | 'hood';
+
 export interface Player {
   id: string;
+  name?: string;
+  initials?: string;
+  accent?: string;
   model: string;
+  archetype?: ArchetypeId;
   role?: PlayerRole;
 }
 
@@ -21,6 +29,24 @@ export interface ClueEvent {
   thinking: string;
   confidence: number;
   word_hypothesis?: string;
+  latency_ms?: number;
+}
+
+export interface CrossExamEvent {
+  type: 'cross_exam';
+  exchange_index: number;
+  challenger_id: string;
+  challenger_name: string;
+  challenger_model: string;
+  target_id: string;
+  target_name: string;
+  target_model: string;
+  target_role: string;
+  question: string;
+  challenger_thinking: string;
+  reply: string;
+  reply_thinking: string;
+  word_hypothesis?: string | null;
   latency_ms?: number;
 }
 
@@ -143,7 +169,7 @@ export interface PlayerThinkingEvent {
   type: 'player_thinking';
   player_id: string;
   player_model: string;
-  action: 'clue' | 'vote' | 'discussion';
+  action: 'clue' | 'cross_exam_question' | 'cross_exam_reply' | 'vote' | 'discussion';
   player_index: number;
   total_players: number;
   voting_round?: number;
@@ -159,15 +185,36 @@ export interface SavedGameSummary {
   result: GameResult | null;
 }
 
+export interface SeatOverride {
+  name?: string;
+  model?: string;
+  archetype?: ArchetypeId;
+}
+
+export interface ServerStatus {
+  llm_provider: string | null;
+  system1_enabled: boolean;
+  system1_model: string | null;
+  visuals_enabled: boolean;
+  visuals_model: string | null;
+  visuals_backend: string | null;
+  available_models?: Record<string, { name: string; provider: string }>;
+  roster?: Array<{ name: string; initials: string; accent: string }>;
+  archetypes?: Record<string, { id: ArchetypeId; label: string; short_desc: string }>;
+}
+
 export type GameEvent =
   | {
       type: 'game_start';
       game_id?: string;
+      word?: string;
+      category?: string;
       players: Player[];
       system1_enabled?: boolean;
       system1_model?: string | null;
       visuals_enabled?: boolean;
       visuals_model?: string | null;
+      cross_exam_enabled?: boolean;
     }
   | { type: 'round_start'; round: number; total_rounds: number }
   | PlayerThinkingEvent
@@ -176,6 +223,9 @@ export type GameEvent =
   | VisualArtifactEvent
   | ValidationErrorEvent
   | { type: 'round_end'; round: number }
+  | { type: 'cross_exam_start'; total_exchanges: number; suspect_ids: string[] }
+  | CrossExamEvent
+  | { type: 'cross_exam_end' }
   | { type: 'voting_start' }
   | VotingRoundStartEvent
   | VoteEvent
@@ -185,8 +235,3 @@ export type GameEvent =
   | { type: 'discussion_end' }
   | { type: 'game_complete'; result: GameResult }
   | { type: 'error'; message: string };
-
-export type SelectedHistoryItem =
-  | { kind: 'clue'; index: number }
-  | { kind: 'vote'; index: number }
-  | null;

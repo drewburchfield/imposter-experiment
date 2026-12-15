@@ -25,9 +25,17 @@ from ..ai.openrouter_sdk import (
     get_model_id,
     is_valid_model_key,
 )
-from ..ai.schemas import ClueResponse, PlayerRole, PostGameReaction, SingleVoteResponse
+from ..ai.schemas import (
+    ClueResponse,
+    CrossExamDefenseResponse,
+    CrossExamQuestionResponse,
+    PlayerRole,
+    PostGameReaction,
+    SingleVoteResponse,
+)
 from .history import GameHistory
 from .player import AIPlayer, GameContext
+from .roster import VALID_ARCHETYPES, get_default_archetypes, get_seat_profile
 from .validation import check_win_condition, resolve_vote_tie, validate_clue
 
 logger = logging.getLogger(__name__)
@@ -58,6 +66,7 @@ class GamePhase(Enum):
     """Game state machine phases."""
     SETUP = auto()
     CLUE_ROUND = auto()
+    CROSS_EXAM = auto()
     VOTING = auto()
     POST_DISCUSSION = auto()
     REVEAL = auto()
@@ -80,8 +89,10 @@ class GameConfig:
 
     temperature: float = 0.7
     enable_system1: bool = True
+    enable_cross_exam: bool = True
     enable_discussion: bool = True
     enable_visuals: bool = True
+    seat_overrides: Optional[List[Dict[str, str]]] = None
 
     def __post_init__(self) -> None:
         self.word = self.word.strip()
@@ -118,6 +129,17 @@ class GameConfig:
                 if count < 0 or count > self.num_players:
                     raise ValueError(f"Invalid model count {count} for '{key}'")
 
+        if self.seat_overrides is not None:
+            for idx, override in enumerate(self.seat_overrides):
+                model_key = override.get("model")
+                if model_key and not is_valid_model_key(model_key):
+                    raise ValueError(f"Invalid seat {idx + 1} model '{model_key}'")
+                arch = override.get("archetype")
+                if arch and arch not in VALID_ARCHETYPES:
+                    raise ValueError(
+                        f"Invalid seat {idx + 1} archetype '{arch}'. Allowed: {', '.join(sorted(VALID_ARCHETYPES))}"
+                    )
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "word": self.word,
@@ -130,8 +152,10 @@ class GameConfig:
             "default_model": self.default_model,
             "model_distribution": self.model_distribution,
             "enable_system1": self.enable_system1,
+            "enable_cross_exam": self.enable_cross_exam,
             "enable_discussion": self.enable_discussion,
             "enable_visuals": self.enable_visuals,
+            "seat_overrides": self.seat_overrides,
         }
 
 
@@ -159,6 +183,25 @@ class SingleVoteRecord:
     reasoning: str
     thinking: str
     confidence: int
+    latency_ms: int = 0
+
+
+@dataclass
+class CrossExamRecord:
+    """Record of a Hot Seat pre-vote cross-examination exchange."""
+    exchange_index: int
+    challenger_id: str
+    challenger_name: str
+    challenger_model: str
+    target_id: str
+    target_name: str
+    target_model: str
+    target_role: PlayerRole
+    question: str
+    challenger_thinking: str
+    reply: str
+    reply_thinking: str
+    word_hypothesis: Optional[str] = None
     latency_ms: int = 0
 
 
@@ -237,6 +280,7 @@ class GameEngine:
         self.current_round = 0
 
         self.all_clues: List[ClueRecord] = []
+        self.cross_exam_records: List[CrossExamRecord] = []
         self.sequential_votes: List[SingleVoteRecord] = []
         self.eliminated_players: List[str] = []
         self.discussion_records: List[DiscussionRecord] = []
@@ -286,12 +330,21 @@ class GameEngine:
         player_ids = [f"Player_{i + 1}" for i in range(self.config.num_players)]
         imposter_ids = random.sample(player_ids, self.config.num_imposters)
         model_assignments = self._assign_models(player_ids, imposter_ids)
+        default_archetypes = get_default_archetypes(self.config.num_players)
 
-        for player_id in player_ids:
+        for idx, player_id in enumerate(player_ids):
             is_imposter = player_id in imposter_ids
             role = PlayerRole.IMPOSTER if is_imposter else PlayerRole.NON_IMPOSTER
             word = None if is_imposter else self.config.word
-            model = model_assignments[player_id]
+            profile = get_seat_profile(idx)
+            override = (
+                self.config.seat_overrides[idx]
+                if self.config.seat_overrides and idx < len(self.config.seat_overrides)
+                else {}
+            )
+            model = override.get("model") or model_assignments[player_id]
+            archetype = override.get("archetype") or default_archetypes[idx]
+            display_name = (override.get("name") or "").strip() or profile["name"]
 
             self.players.append(
                 AIPlayer(
@@ -302,13 +355,27 @@ class GameEngine:
                     total_players=self.config.num_players,
                     num_imposters=self.config.num_imposters,
                     model_name=model,
+                    display_name=display_name,
+                    initials=profile["initials"],
+                    accent=profile["accent"],
+                    archetype=archetype,
                 )
             )
 
         self._initialized = True
         logger.info("Game initialized with %d players; imposters=%s", len(self.players), imposter_ids)
 
-        players_payload = [{"id": p.player_id, "model": p.model_name} for p in self.players]
+        players_payload = [
+            {
+                "id": p.player_id,
+                "name": p.display_name,
+                "initials": p.initials,
+                "accent": p.accent,
+                "model": p.model_name,
+                "archetype": p.archetype,
+            }
+            for p in self.players
+        ]
         if self.history is not None:
             try:
                 self.history.save_game_start(self.config.to_dict(), players_payload)
@@ -319,11 +386,14 @@ class GameEngine:
             {
                 "type": "game_start",
                 "game_id": self.game_id,
+                "word": self.config.word,
+                "category": self.config.category,
                 "players": players_payload,
                 "system1_enabled": self.system1_active,
                 "system1_model": self.decisions.model if self.system1_active and self.decisions else None,
                 "visuals_enabled": self.visuals_active,
                 "visuals_model": self.artist.active_model if self.visuals_active and self.artist else None,
+                "cross_exam_enabled": self.config.enable_cross_exam,
             }
         )
 
@@ -420,6 +490,10 @@ class GameEngine:
                 break
 
         if not self.game_ended_early and not self._check_win_condition().game_over:
+            if self.config.enable_cross_exam and len(self.all_clues) >= 2:
+                self.phase = GamePhase.CROSS_EXAM
+                await self._execute_cross_exam()
+
             self.phase = GamePhase.VOTING
             await self._emit({"type": "voting_start"})
             await self._execute_voting()
@@ -662,6 +736,157 @@ class GameEngine:
                     pause_time=4.0,
                 )
 
+    @traceable(name="cross_exam_phase")
+    async def _execute_cross_exam(self) -> None:
+        """
+        Hot Seat (pre-vote cross-examination): put the top 2 suspects on the spot
+        with one direct question each before AI table voting begins.
+        """
+        active_players = [p for p in self.players if p.player_id not in self.eliminated_players]
+        if len(active_players) < 3:
+            return
+
+        # Choose top 2 suspects: prefer latest System 1 suspicion ranking, fall back to lowest clue confidence
+        if self.system1_evaluations:
+            latest_scores = self.system1_evaluations[-1].suspicion_scores
+            ranked = sorted(
+                active_players,
+                key=lambda p: latest_scores.get(p.player_id, 0.0),
+                reverse=True,
+            )
+            suspects = ranked[:2]
+        else:
+            avg_conf: Dict[str, float] = {}
+            for p in active_players:
+                p_clues = [c.confidence for c in self.all_clues if c.player_id == p.player_id]
+                avg_conf[p.player_id] = sum(p_clues) / len(p_clues) if p_clues else 50.0
+            suspects = sorted(active_players, key=lambda p: avg_conf[p.player_id])[:2]
+
+        await self._emit(
+            {
+                "type": "cross_exam_start",
+                "total_exchanges": len(suspects),
+                "suspect_ids": [s.player_id for s in suspects],
+            }
+        )
+
+        used_challengers = set()
+        clue_dicts = self._get_clue_dicts()
+
+        for idx, target in enumerate(suspects, start=1):
+            # Pick a distinct challenger (prefer non-imposter who has not challenged yet)
+            candidates = [
+                p for p in active_players if p.player_id != target.player_id and p.player_id not in used_challengers
+            ]
+            if not candidates:
+                candidates = [p for p in active_players if p.player_id != target.player_id]
+            civ_candidates = [p for p in candidates if p.role == PlayerRole.NON_IMPOSTER]
+            challenger = (civ_candidates or candidates)[0]
+            used_challengers.add(challenger.player_id)
+
+            await self._emit(
+                {
+                    "type": "player_thinking",
+                    "player_id": challenger.player_id,
+                    "player_model": challenger.model_name,
+                    "action": "cross_exam_question",
+                    "player_index": idx,
+                    "total_players": len(suspects),
+                }
+            )
+
+            try:
+                q_messages = challenger.build_cross_exam_question_messages(
+                    target_id=target.player_id,
+                    target_name=target.display_name,
+                    all_clues=clue_dicts,
+                )
+                q_resp, q_model, q_ms = await self._call_player_llm(
+                    player=challenger,
+                    messages=q_messages,
+                    response_format=CrossExamQuestionResponse,
+                    temperature=0.75,
+                    action="cross_exam_question",
+                )
+                self.system2_latencies_ms.append(q_ms)
+            except Exception as exc:
+                logger.warning("Skipping Hot Seat exchange %d question: %s", idx, exc)
+                continue
+
+            await self._emit(
+                {
+                    "type": "player_thinking",
+                    "player_id": target.player_id,
+                    "player_model": target.model_name,
+                    "action": "cross_exam_reply",
+                    "player_index": idx,
+                    "total_players": len(suspects),
+                }
+            )
+
+            try:
+                d_messages = target.build_cross_exam_defense_messages(
+                    challenger_name=challenger.display_name,
+                    question=q_resp.question,
+                    all_clues=clue_dicts,
+                )
+                d_resp, d_model, d_ms = await self._call_player_llm(
+                    player=target,
+                    messages=d_messages,
+                    response_format=CrossExamDefenseResponse,
+                    temperature=0.75,
+                    action="cross_exam_reply",
+                )
+                self.system2_latencies_ms.append(d_ms)
+            except Exception as exc:
+                logger.warning("Skipping Hot Seat exchange %d defense: %s", idx, exc)
+                continue
+
+            record = CrossExamRecord(
+                exchange_index=idx,
+                challenger_id=challenger.player_id,
+                challenger_name=challenger.display_name,
+                challenger_model=q_model,
+                target_id=target.player_id,
+                target_name=target.display_name,
+                target_model=d_model,
+                target_role=target.role,
+                question=q_resp.question,
+                challenger_thinking=q_resp.thinking,
+                reply=d_resp.reply,
+                reply_thinking=d_resp.thinking,
+                word_hypothesis=d_resp.word_hypothesis,
+                latency_ms=q_ms + d_ms,
+            )
+            self.cross_exam_records.append(record)
+
+            event_payload = {
+                "type": "cross_exam",
+                "exchange_index": idx,
+                "challenger_id": challenger.player_id,
+                "challenger_name": challenger.display_name,
+                "challenger_model": q_model,
+                "target_id": target.player_id,
+                "target_name": target.display_name,
+                "target_model": d_model,
+                "target_role": target.role.value,
+                "question": q_resp.question,
+                "challenger_thinking": q_resp.thinking,
+                "reply": d_resp.reply,
+                "reply_thinking": d_resp.thinking,
+                "word_hypothesis": d_resp.word_hypothesis,
+                "latency_ms": record.latency_ms,
+            }
+            if self.history is not None:
+                try:
+                    self.history.save_cross_exam(event_payload)
+                except Exception as exc:
+                    logger.error("Failed to persist cross_exam: %s", exc)
+
+            await self._emit(event_payload)
+
+        await self._emit({"type": "cross_exam_end"})
+
     @traceable(name="voting_phase")
     async def _execute_voting(self) -> None:
         """Sequential voting: one elimination per voting round."""
@@ -711,6 +936,7 @@ class GameEngine:
                     previous_votes_this_round=votes_this_round,
                     word=self.config.word,
                     active_players=active_player_ids,
+                    cross_exam_exchanges=self._get_cross_exam_dicts(),
                 )
 
                 if self.visual_mode and CLI_DISPLAY_AVAILABLE:
@@ -725,7 +951,7 @@ class GameEngine:
                 )
                 self.system2_latencies_ms.append(latency_ms)
 
-                vote_target = response.vote.strip()
+                vote_target = self._normalize_player_ref(response.vote, active_players)
                 valid_targets = [pid for pid in active_player_ids if pid != player.player_id]
 
                 if vote_target not in valid_targets:
@@ -749,7 +975,7 @@ class GameEngine:
                         )
                         self.system2_latencies_ms.append(retry_ms)
                         latency_ms += retry_ms
-                        vote_target = response.vote.strip()
+                        vote_target = self._normalize_player_ref(response.vote, active_players)
                     except Exception as exc:
                         logger.error("%s vote correction failed: %s", player.player_id, exc)
 
@@ -981,10 +1207,38 @@ class GameEngine:
             num_civilians=num_civilians,
         )
 
+    def _normalize_player_ref(self, raw: str, active_players: List[AIPlayer]) -> str:
+        """Resolve either a player_id ('Player_4') or display_name ('Marcus') to player_id."""
+        cleaned = raw.strip()
+        for p in active_players:
+            if cleaned == p.player_id or cleaned.lower() == p.display_name.lower():
+                return p.player_id
+        return cleaned
+
     def _get_clue_dicts(self) -> List[Dict[str, Any]]:
+        name_map = {p.player_id: p.display_name for p in self.players}
         return [
-            {"round": c.round, "player_id": c.player_id, "clue": c.clue}
+            {
+                "round": c.round,
+                "player_id": c.player_id,
+                "player_name": name_map.get(c.player_id, c.player_id),
+                "clue": c.clue,
+            }
             for c in self.all_clues
+        ]
+
+    def _get_cross_exam_dicts(self) -> List[Dict[str, Any]]:
+        return [
+            {
+                "exchange_index": ex.exchange_index,
+                "challenger_id": ex.challenger_id,
+                "challenger_name": ex.challenger_name,
+                "target_id": ex.target_id,
+                "target_name": ex.target_name,
+                "question": ex.question,
+                "reply": ex.reply,
+            }
+            for ex in self.cross_exam_records
         ]
 
     def _build_system1_summary(self, actual_imposters: List[str]) -> Optional[Dict[str, Any]]:

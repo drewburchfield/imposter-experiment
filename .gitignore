@@ -50,8 +50,9 @@ logs/
 playwright-report/
 test-results/
 
-# Build artifacts
+# Build & runtime data artifacts
 ai_game_simulation/frontend/dist/
+ai_game_simulation/data/
 
 # Misc
 *.bak

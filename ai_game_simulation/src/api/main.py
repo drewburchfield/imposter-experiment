@@ -14,7 +14,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Deque, Dict, Literal, Optional
+from typing import Deque, Dict, List, Literal, Optional
 import uuid
 
 from dotenv import load_dotenv
@@ -29,6 +29,7 @@ from ..ai.nano_banana import NanoBananaArtist, SAFE_ART_FILENAME_RE, get_art_dir
 from ..ai.openrouter_sdk import AVAILABLE_MODELS, OpenRouterSDKClient, is_valid_model_key
 from ..game_engine.engine import GameConfig, GameEngine
 from ..game_engine.history import GameHistory, init_database
+from ..game_engine.roster import ARCHETYPES, ROSTER_PLAYERS, VALID_ARCHETYPES, pick_mystery_word
 
 load_dotenv()
 
@@ -161,10 +162,18 @@ app.add_middleware(
 # API MODELS
 # ============================================
 
+class SeatOverride(BaseModel):
+    """Optional per-seat customization from the Customize Table panel."""
+    name: Optional[str] = Field(default=None, max_length=24)
+    model: Optional[str] = None
+    archetype: Optional[str] = None
+
+
 class CreateGameRequest(BaseModel):
     """Strictly validated request to create a new game."""
-    word: str = Field(min_length=1, max_length=40)
-    category: str = Field(min_length=1, max_length=40)
+    word: str = Field(default="", max_length=40)
+    category: str = Field(default="", max_length=40)
+    mystery_word: bool = False
     num_players: int = Field(default=6, ge=4, le=12)
     num_imposters: int = Field(default=2, ge=1, le=4)
     num_rounds: int = Field(default=2, ge=1, le=5)
@@ -173,15 +182,22 @@ class CreateGameRequest(BaseModel):
     default_model: str = "gemini-3"
     model_distribution: Optional[Dict[str, int]] = None
     enable_system1: bool = True
+    enable_cross_exam: bool = True
     enable_discussion: bool = True
     enable_visuals: bool = True
+    seat_overrides: Optional[List[SeatOverride]] = None
 
     @model_validator(mode="after")
     def validate_game_rules(self) -> "CreateGameRequest":
-        self.word = self.word.strip()
-        self.category = self.category.strip()
-        if not self.word or not self.category:
-            raise ValueError("word and category must not be blank")
+        if self.mystery_word:
+            picked_word, picked_category = pick_mystery_word()
+            self.word = picked_word
+            self.category = picked_category
+        else:
+            self.word = self.word.strip()
+            self.category = self.category.strip()
+            if not self.word or not self.category:
+                raise ValueError("word and category must not be blank")
 
         if self.num_imposters >= self.num_players - 1:
             raise ValueError(
@@ -212,6 +228,18 @@ class CreateGameRequest(BaseModel):
                     f"Sum of model_distribution counts ({total}) must be between 1 and {self.num_players}"
                 )
 
+        if self.seat_overrides is not None:
+            if len(self.seat_overrides) > self.num_players:
+                raise ValueError("seat_overrides cannot exceed num_players")
+            for idx, seat in enumerate(self.seat_overrides):
+                if seat.model and not is_valid_model_key(seat.model):
+                    raise ValueError(f"Invalid seat {idx + 1} model '{seat.model}'")
+                if seat.archetype and seat.archetype not in VALID_ARCHETYPES:
+                    raise ValueError(
+                        f"Invalid seat {idx + 1} archetype '{seat.archetype}'. "
+                        f"Allowed: {', '.join(sorted(VALID_ARCHETYPES))}"
+                    )
+
         return self
 
 
@@ -222,6 +250,8 @@ class GameSession(BaseModel):
     stream_url: str
     system1_enabled: bool
     visuals_enabled: bool
+    mystery_word: bool = False
+    category: str = ""
 
 
 # ============================================
@@ -255,6 +285,11 @@ async def api_status(request: Request):
         "available_models": {
             key: {"name": info["name"], "provider": info["provider"]}
             for key, info in AVAILABLE_MODELS.items()
+        },
+        "roster": ROSTER_PLAYERS,
+        "archetypes": {
+            key: {"id": val["id"], "label": val["label"], "short_desc": val["short_desc"]}
+            for key, val in ARCHETYPES.items()
         },
     }
 
@@ -296,8 +331,14 @@ async def create_game(payload: CreateGameRequest, request: Request):
             default_model=payload.default_model,
             model_distribution=payload.model_distribution,
             enable_system1=payload.enable_system1,
+            enable_cross_exam=payload.enable_cross_exam,
             enable_discussion=payload.enable_discussion,
             enable_visuals=payload.enable_visuals,
+            seat_overrides=(
+                [s.model_dump(exclude_none=True) for s in payload.seat_overrides]
+                if payload.seat_overrides
+                else None
+            ),
         )
 
         history = GameHistory(game_id)
@@ -322,6 +363,8 @@ async def create_game(payload: CreateGameRequest, request: Request):
             stream_url=f"/api/game/{game_id}/stream",
             system1_enabled=engine.system1_active,
             visuals_enabled=engine.visuals_active,
+            mystery_word=payload.mystery_word,
+            category=config.category,
         )
 
     except ValueError as exc:

@@ -67,6 +67,42 @@ class SingleVoteResponse(BaseModel):
     )
 
 
+class CrossExamQuestionResponse(BaseModel):
+    """
+    Response schema for the Hot Seat challenger asking one direct question to a suspect.
+    """
+    thinking: str = Field(
+        description="Private reasoning about what to probe and what answer would expose the suspect",
+        min_length=10,
+        max_length=2000,
+    )
+    question: str = Field(
+        description="A sharp, natural 1-2 sentence question pressing the suspect on their clues",
+        min_length=10,
+        max_length=280,
+    )
+
+
+class CrossExamDefenseResponse(BaseModel):
+    """
+    Response schema for the Hot Seat suspect defending or deflecting a direct question.
+    """
+    thinking: str = Field(
+        description="Private reasoning about how to sound convincing, defend clues, or deflect heat",
+        min_length=10,
+        max_length=2000,
+    )
+    reply: str = Field(
+        description="Natural 1-2 sentence defense or deflection spoken aloud to the table",
+        min_length=10,
+        max_length=320,
+    )
+    word_hypothesis: Optional[str] = Field(
+        default=None,
+        description="For imposters only: updated guess at the secret word",
+    )
+
+
 class PostGameReaction(BaseModel):
     """
     Response schema for post-game popcorn table talk after roles and word are revealed.

@@ -162,3 +162,37 @@ def test_static_routes_serve_spa_and_simulator(test_client):
     # Artwork route blocks unsafe/traversal filenames
     assert test_client.get("/api/art/..%2Fsecret.png").status_code in (400, 404)
     assert test_client.get("/api/art/not-valid-name.txt").status_code == 400
+
+
+def test_create_game_supports_mystery_word_and_seat_overrides(test_client):
+    res = test_client.post(
+        "/api/game/create",
+        json={
+            "mystery_word": True,
+            "num_players": 6,
+            "num_imposters": 1,
+            "num_rounds": 1,
+            "enable_cross_exam": True,
+            "seat_overrides": [
+                {"model": "haiku", "archetype": "sharp"},
+                {"model": "gemini-3", "archetype": "wildcard"},
+            ],
+        },
+    )
+    assert res.status_code == 200
+    body = res.json()
+    assert body["mystery_word"] is True
+    assert body["category"] != ""
+    assert "word" not in body
+
+    # Reject unknown archetype in seat_overrides
+    bad = test_client.post(
+        "/api/game/create",
+        json={
+            "mystery_word": True,
+            "num_players": 5,
+            "num_imposters": 1,
+            "seat_overrides": [{"archetype": "genius"}],
+        },
+    )
+    assert bad.status_code == 422
