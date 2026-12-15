@@ -29,6 +29,8 @@ export interface GameSetupConfig {
   enable_discussion: boolean;
   enable_visuals: boolean;
   seat_overrides?: SeatOverride[];
+  turnstile_token?: string;
+  website_url?: string;
 }
 
 export const DEFAULT_ROSTER = [

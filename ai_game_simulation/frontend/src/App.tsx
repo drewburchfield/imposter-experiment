@@ -216,6 +216,8 @@ export function App() {
           enable_discussion: config.enable_discussion,
           enable_visuals: config.enable_visuals,
           seat_overrides: config.seat_overrides,
+          turnstile_token: config.turnstile_token,
+          website_url: config.website_url,
         }),
       });
 

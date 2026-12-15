@@ -5,7 +5,6 @@ Google Gemini Decisions API (System 1) telemetry, and Nano Banana 3 artwork serv
 """
 
 import asyncio
-from collections import deque
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 import json
@@ -14,7 +13,7 @@ import os
 from pathlib import Path
 import sqlite3
 import time
-from typing import Deque, Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 import uuid
 
 from dotenv import load_dotenv
@@ -35,6 +34,14 @@ from ..ai.openrouter_sdk import (
 from ..game_engine.engine import GameConfig, GameEngine
 from ..game_engine.history import GameHistory, init_database
 from ..game_engine.roster import ARCHETYPES, ROSTER_PLAYERS, VALID_ARCHETYPES, pick_mystery_word
+from .security import (
+    UsageGuard,
+    check_honeypot,
+    get_client_ip,
+    get_turnstile_site_key,
+    validate_safe_label,
+    verify_turnstile_token,
+)
 
 load_dotenv()
 
@@ -47,9 +54,11 @@ logger = logging.getLogger(__name__)
 
 # Security & resource limits (configurable via environment)
 MAX_CONCURRENT_GAMES = int(os.getenv("MAX_CONCURRENT_GAMES", "5"))
-MAX_GAMES_PER_IP_PER_HOUR = int(os.getenv("MAX_GAMES_PER_IP_PER_HOUR", "20"))
+MAX_GAMES_PER_IP_PER_HOUR = int(os.getenv("MAX_GAMES_PER_IP_PER_HOUR", "12"))
+MAX_GAMES_PER_DAY = int(os.getenv("MAX_GAMES_PER_DAY", "60"))
+MAX_IMAGES_PER_DAY = int(os.getenv("MAX_IMAGES_PER_DAY", "150"))
+MAX_POSTERS_PER_IP_PER_HOUR = int(os.getenv("MAX_POSTERS_PER_IP_PER_HOUR", "10"))
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", "900"))
-RATE_LIMIT_WINDOW_SECONDS = 3600
 
 
 @dataclass
@@ -63,34 +72,15 @@ class ManagedGameSession:
 
 
 game_sessions: Dict[str, ManagedGameSession] = {}
-ip_request_timestamps: Dict[str, Deque[float]] = {}
 active_games_semaphore: Optional[asyncio.Semaphore] = None
 
 
-def _get_client_ip(request: Request) -> str:
-    """Extract client IP, respecting reverse-proxy headers (Caddy/nginx/Traefik on Bigbot)."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
-    real_ip = request.headers.get("x-real-ip")
-    if real_ip:
-        return real_ip.strip()
-    return request.client.host if request.client else "unknown"
-
-
-def _check_rate_limit(client_ip: str) -> None:
-    """Enforce sliding-window per-IP game creation limit."""
-    now = time.monotonic()
-    bucket = ip_request_timestamps.setdefault(client_ip, deque())
-    cutoff = now - RATE_LIMIT_WINDOW_SECONDS
-    while bucket and bucket[0] < cutoff:
-        bucket.popleft()
-    if len(bucket) >= MAX_GAMES_PER_IP_PER_HOUR:
-        raise HTTPException(
-            status_code=429,
-            detail="Rate limit exceeded. Please wait before starting another game.",
-        )
-    bucket.append(now)
+def _get_usage_guard(request: Request) -> UsageGuard:
+    guard: Optional[UsageGuard] = getattr(request.app.state, "usage_guard", None)
+    if guard is None:
+        guard = UsageGuard()
+        request.app.state.usage_guard = guard
+    return guard
 
 
 def _evict_expired_sessions() -> None:
@@ -129,6 +119,7 @@ async def lifespan(app: FastAPI):
     app.state.openrouter_client = _build_llm_client()
     app.state.decisions_client = GeminiDecisionsClient()
     app.state.artist = NanoBananaArtist()
+    app.state.usage_guard = UsageGuard()
 
     yield
 
@@ -191,6 +182,8 @@ class CreateGameRequest(BaseModel):
     enable_discussion: bool = True
     enable_visuals: bool = True
     seat_overrides: Optional[List[SeatOverride]] = None
+    turnstile_token: Optional[str] = Field(default=None, max_length=2048)
+    website_url: Optional[str] = Field(default=None, max_length=200)  # Invisible honeypot
 
     @model_validator(mode="after")
     def validate_game_rules(self) -> "CreateGameRequest":
@@ -199,10 +192,8 @@ class CreateGameRequest(BaseModel):
             self.word = picked_word
             self.category = picked_category
         else:
-            self.word = self.word.strip()
-            self.category = self.category.strip()
-            if not self.word or not self.category:
-                raise ValueError("word and category must not be blank")
+            self.word = validate_safe_label(self.word, "word", max_len=40)
+            self.category = validate_safe_label(self.category, "category", max_len=40)
 
         if self.num_imposters >= self.num_players - 1:
             raise ValueError(
@@ -237,6 +228,8 @@ class CreateGameRequest(BaseModel):
             if len(self.seat_overrides) > self.num_players:
                 raise ValueError("seat_overrides cannot exceed num_players")
             for idx, seat in enumerate(self.seat_overrides):
+                if seat.name is not None and seat.name.strip():
+                    seat.name = validate_safe_label(seat.name, f"seat {idx + 1} name", max_len=24)
                 if seat.model and not is_valid_model_key(seat.model):
                     raise ValueError(f"Invalid seat {idx + 1} model '{seat.model}'")
                 if seat.archetype and seat.archetype not in VALID_ARCHETYPES:
@@ -293,6 +286,8 @@ async def api_status(request: Request):
             key: {"id": val["id"], "label": val["label"], "short_desc": val["short_desc"]}
             for key, val in ARCHETYPES.items()
         },
+        "turnstile_site_key": get_turnstile_site_key(),
+        "daily_games_remaining": _get_usage_guard(request).get_remaining_daily_games(MAX_GAMES_PER_DAY),
     }
 
 
@@ -300,7 +295,16 @@ async def api_status(request: Request):
 async def create_game(payload: CreateGameRequest, request: Request):
     """Create a new game instance and return its SSE stream URL."""
     _evict_expired_sessions()
-    _check_rate_limit(_get_client_ip(request))
+    client_ip = get_client_ip(request)
+    check_honeypot(payload.website_url, client_ip)
+    await verify_turnstile_token(payload.turnstile_token, client_ip)
+
+    usage_guard = _get_usage_guard(request)
+    usage_guard.check_and_record_game(
+        client_ip,
+        max_per_ip_per_hour=MAX_GAMES_PER_IP_PER_HOUR,
+        max_global_per_day=MAX_GAMES_PER_DAY,
+    )
 
     openrouter_client: Optional[OpenRouterSDKClient] = getattr(
         request.app.state, "openrouter_client", None
@@ -351,6 +355,12 @@ async def create_game(payload: CreateGameRequest, request: Request):
             artist=artist,
             history=history,
             game_id=game_id,
+            image_budget_check=lambda: usage_guard.try_consume_image(
+                client_ip,
+                max_per_ip_per_hour=max(MAX_POSTERS_PER_IP_PER_HOUR, 12),
+                max_global_per_day=MAX_IMAGES_PER_DAY,
+                raise_on_limit=False,
+            ),
         )
 
         game_sessions[game_id] = ManagedGameSession(
@@ -502,7 +512,7 @@ async def list_games(limit: int = Query(default=10, ge=1, le=100)):
 
 @app.post("/api/game/{game_id}/poster")
 async def generate_game_poster(game_id: str, request: Request):
-    """Generate a Nano Banana 3 Noir Case File Poster on demand for a persisted game."""
+    """Generate a Nano Banana 3 Case File Poster (idempotent + rate-limited + daily budgeted)."""
     artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
     if artist is None or not artist.enabled:
         raise HTTPException(
@@ -513,6 +523,26 @@ async def generate_game_poster(game_id: str, request: Request):
     record = await asyncio.to_thread(GameHistory.load_game, game_id)
     if not record:
         raise HTTPException(status_code=404, detail="Game not found")
+
+    # Idempotency: return existing poster immediately without spending credits
+    art_dir = get_art_dir().resolve()
+    for action in reversed(record["actions"]):
+        if action.get("action_type") == "visual_artifact" and isinstance(action.get("data"), dict):
+            data = action["data"]
+            filename = str(data.get("filename", ""))
+            if data.get("kind") == "case_poster" and SAFE_ART_FILENAME_RE.match(filename):
+                existing_file = (art_dir / filename).resolve()
+                if existing_file.is_relative_to(art_dir) and existing_file.is_file():
+                    return data
+
+    client_ip = get_client_ip(request)
+    usage_guard = _get_usage_guard(request)
+    usage_guard.try_consume_image(
+        client_ip,
+        max_per_ip_per_hour=MAX_POSTERS_PER_IP_PER_HOUR,
+        max_global_per_day=MAX_IMAGES_PER_DAY,
+        raise_on_limit=True,
+    )
 
     game = record["game"]
     result = game.get("result") or {}

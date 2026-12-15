@@ -201,6 +201,8 @@ export interface ServerStatus {
   available_models?: Record<string, { name: string; provider: string; resolved_id?: string }>;
   roster?: Array<{ name: string; initials: string; accent: string }>;
   archetypes?: Record<string, { id: ArchetypeId; label: string; short_desc: string }>;
+  turnstile_site_key?: string | null;
+  daily_games_remaining?: number;
 }
 
 export type GameEvent =

@@ -40,6 +40,15 @@ from .validation import check_win_condition, resolve_vote_tie, validate_clue
 
 logger = logging.getLogger(__name__)
 
+# Generous per-action output token ceilings (prevents runaway token burn while giving reasoning models room)
+ACTION_MAX_TOKENS: Dict[str, int] = {
+    "clue": 1800,
+    "vote": 1800,
+    "cross_exam_question": 1400,
+    "cross_exam_reply": 1400,
+    "discussion": 1000,
+}
+
 # Default model distribution across diverse frontier labs
 DEFAULT_MODEL_DISTRIBUTION = {
     "gemini-3": 2,      # Google (Gemini 3.8 Flash / Gemini 3 Flash)
@@ -268,6 +277,7 @@ class GameEngine:
         artist: Optional[NanoBananaArtist] = None,
         history: Optional[GameHistory] = None,
         game_id: Optional[str] = None,
+        image_budget_check: Optional[Callable[[], bool]] = None,
     ):
         self.game_id = game_id or (history.game_id if history else str(uuid.uuid4()))
         self.config = config
@@ -275,6 +285,7 @@ class GameEngine:
         self.decisions = decisions_client
         self.artist = artist
         self.history = history
+        self.image_budget_check = image_budget_check
         self.phase = GamePhase.SETUP
         self.visual_mode = visual_mode
 
@@ -437,6 +448,9 @@ class GameEngine:
         """Spawn non-blocking Nano Banana 3 generation for the round's clue board."""
         if not self.visuals_active or self.artist is None:
             return
+        if self.image_budget_check is not None and not self.image_budget_check():
+            logger.info("Skipping round %d Mind's Eye sketch (daily image budget reached)", round_num)
+            return
 
         clues_so_far = [c.clue for c in self.all_clues]
         if not clues_so_far:
@@ -507,31 +521,34 @@ class GameEngine:
 
         # Kick off Case File Poster and wait briefly for in-flight Nano Banana tasks
         if self.visuals_active and self.artist is not None:
-            actual_imposters = [p.player_id for p in self.players if p.role == PlayerRole.IMPOSTER]
-            win_check = self._check_win_condition()
+            if self.image_budget_check is not None and not self.image_budget_check():
+                logger.info("Skipping Case File Poster (daily image budget reached)")
+            else:
+                actual_imposters = [p.player_id for p in self.players if p.role == PlayerRole.IMPOSTER]
+                win_check = self._check_win_condition()
 
-            async def _run_poster() -> None:
-                assert self.artist is not None
-                poster = await self.artist.generate_case_file_poster(
-                    game_id=self.game_id,
-                    word=self.config.word,
-                    category=self.config.category,
-                    actual_imposters=actual_imposters,
-                    eliminated_players=self.eliminated_players,
-                    clues=[c.clue for c in self.all_clues],
-                    winner=win_check.winner,
-                )
-                if poster is not None:
-                    self.visual_artifacts.append(poster)
-                    payload = poster.to_event_dict()
-                    if self.history is not None:
-                        try:
-                            self.history.save_visual_artifact(payload)
-                        except Exception as exc:
-                            logger.error("Failed to persist poster artifact: %s", exc)
-                    await self._emit(payload)
+                async def _run_poster() -> None:
+                    assert self.artist is not None
+                    poster = await self.artist.generate_case_file_poster(
+                        game_id=self.game_id,
+                        word=self.config.word,
+                        category=self.config.category,
+                        actual_imposters=actual_imposters,
+                        eliminated_players=self.eliminated_players,
+                        clues=[c.clue for c in self.all_clues],
+                        winner=win_check.winner,
+                    )
+                    if poster is not None:
+                        self.visual_artifacts.append(poster)
+                        payload = poster.to_event_dict()
+                        if self.history is not None:
+                            try:
+                                self.history.save_visual_artifact(payload)
+                            except Exception as exc:
+                                logger.error("Failed to persist poster artifact: %s", exc)
+                        await self._emit(payload)
 
-            self._art_tasks.append(asyncio.create_task(_run_poster()))
+                self._art_tasks.append(asyncio.create_task(_run_poster()))
 
         if self._art_tasks:
             try:
@@ -1181,12 +1198,13 @@ class GameEngine:
         action: str,
     ):
         try:
+            max_tokens = ACTION_MAX_TOKENS.get(action, 1800)
             return await self.openrouter.call_with_fallback(
                 messages=messages,
                 model=get_model_id(player.model_name),
                 response_format=response_format,
                 temperature=temperature,
-                max_tokens=5000,
+                max_tokens=max_tokens,
             )
         except Exception as exc:
             logger.error("%s all LLM attempts failed during %s: %s", player.player_id, action, exc)

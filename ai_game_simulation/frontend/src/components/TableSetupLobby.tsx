@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ARCHETYPE_META,
   DEFAULT_ROSTER,
@@ -11,6 +11,25 @@ import {
 } from '../config/tablePresets';
 import type { ArchetypeId, LensMode, SavedGameSummary, SeatOverride, ServerStatus } from '../types/game';
 import './TableSetupLobby.css';
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        container: HTMLElement,
+        options: {
+          sitekey: string;
+          theme?: 'dark' | 'light' | 'auto';
+          callback?: (token: string) => void;
+          'expired-callback'?: () => void;
+          'error-callback'?: () => void;
+        },
+      ) => string;
+      reset: (widgetId?: string) => void;
+      remove: (widgetId?: string) => void;
+    };
+  }
+}
 
 interface TableSetupLobbyProps {
   serverStatus: ServerStatus | null;
@@ -50,10 +69,82 @@ export function TableSetupLobby({
 
   const [seatModels, setSeatModels] = useState<Record<number, string>>({});
   const [seatArchetypes, setSeatArchetypes] = useState<Record<number, ArchetypeId>>({});
+  const [honeypot, setHoneypot] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState<string | null>(null);
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
+
+  const turnstileSiteKey = serverStatus?.turnstile_site_key ?? null;
+  const dailyBudgetExhausted = serverStatus?.daily_games_remaining === 0;
+
+  // Load Cloudflare Turnstile only when TURNSTILE_SITE_KEY is active on the server
+  useEffect(() => {
+    if (!turnstileSiteKey) return;
+    let cancelled = false;
+
+    const mountWidget = () => {
+      if (cancelled || !turnstileContainerRef.current || !window.turnstile) return;
+      if (turnstileWidgetIdRef.current) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileWidgetIdRef.current = window.turnstile.render(turnstileContainerRef.current, {
+        sitekey: turnstileSiteKey,
+        theme: 'dark',
+        callback: (token) => setTurnstileToken(token),
+        'expired-callback': () => setTurnstileToken(null),
+        'error-callback': () => setTurnstileToken(null),
+      });
+    };
+
+    if (window.turnstile) {
+      mountWidget();
+    } else {
+      const existing = document.querySelector<HTMLScriptElement>(
+        'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]',
+      );
+      if (existing) {
+        existing.addEventListener('load', mountWidget, { once: true });
+      } else {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.addEventListener('load', mountWidget, { once: true });
+        document.head.appendChild(script);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [turnstileSiteKey]);
 
   const distribution = getSkillDistribution(numPlayers);
   const maxImposters = Math.max(1, Math.min(4, numPlayers - 2));
   const safeImposters = Math.min(numImposters, maxImposters);
+
+  const canStartLiveGame =
+    !isStarting && !dailyBudgetExhausted && (!turnstileSiteKey || Boolean(turnstileToken));
+
+  const submitGame = (config: GameSetupConfig, initialLens: LensMode) => {
+    onStartGame(
+      {
+        ...config,
+        turnstile_token: turnstileToken ?? undefined,
+        website_url: honeypot || undefined,
+      },
+      initialLens,
+    );
+    if (turnstileWidgetIdRef.current && window.turnstile) {
+      window.turnstile.reset(turnstileWidgetIdRef.current);
+      setTurnstileToken(null);
+    }
+  };
 
   const launchPreset = (preset: TablePreset) => {
     const config: GameSetupConfig = {
@@ -70,7 +161,7 @@ export function TableSetupLobby({
       enable_discussion: true,
       enable_visuals: true,
     };
-    onStartGame(config, preset.defaultLens);
+    submitGame(config, preset.defaultLens);
   };
 
   const loadPresetIntoCustomizer = (preset: TablePreset) => {
@@ -98,7 +189,7 @@ export function TableSetupLobby({
       return override;
     });
 
-    onStartGame(
+    submitGame(
       {
         word: mysteryWord ? '' : word.trim() || 'piano',
         category: mysteryWord ? '' : category.trim() || 'music',
@@ -154,6 +245,48 @@ export function TableSetupLobby({
 
         {errorMessage && <div className="lobby-error">{errorMessage}</div>}
 
+        {dailyBudgetExhausted && (
+          <div className="lobby-error" style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.1)', color: '#fde68a' }}>
+            Today’s live game budget is full. You can still open and replay any finished game under Recent Games below for free.
+          </div>
+        )}
+
+        {/* Invisible honeypot trap for automated form-filling bots */}
+        <div
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            left: '-9999px',
+            width: 1,
+            height: 1,
+            overflow: 'hidden',
+            opacity: 0,
+            pointerEvents: 'none',
+          }}
+        >
+          <label htmlFor="website_url">Website</label>
+          <input
+            id="website_url"
+            name="website_url"
+            type="text"
+            tabIndex={-1}
+            autoComplete="off"
+            value={honeypot}
+            onChange={(e) => setHoneypot(e.target.value)}
+          />
+        </div>
+
+        {turnstileSiteKey && (
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+            <div ref={turnstileContainerRef} />
+            {!turnstileToken && (
+              <span style={{ fontSize: 12, color: '#94a3b8' }}>
+                Complete the quick verification check above to start a live AI game.
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Four One-Click Table Presets */}
         <section className="lobby-presets" aria-label="Game presets">
           {TABLE_PRESETS.map((preset) => (
@@ -169,7 +302,7 @@ export function TableSetupLobby({
               <div className="lobby-preset-actions">
                 <button
                   type="button"
-                  disabled={isStarting}
+                  disabled={!canStartLiveGame}
                   className={`lobby-btn-primary ${preset.id === 'detective' ? 'amber' : ''}`}
                   onClick={() => launchPreset(preset)}
                 >
@@ -385,7 +518,7 @@ export function TableSetupLobby({
 
                 <button
                   type="button"
-                  disabled={isStarting}
+                  disabled={!canStartLiveGame}
                   className="lobby-btn-primary"
                   style={{ padding: '12px 16px', fontSize: 14 }}
                   onClick={handleStartCustom}
