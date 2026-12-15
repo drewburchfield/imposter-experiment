@@ -26,7 +26,12 @@ from pydantic import BaseModel, Field, model_validator
 
 from ..ai.decisions import GeminiDecisionsClient
 from ..ai.nano_banana import NanoBananaArtist, SAFE_ART_FILENAME_RE, get_art_dir
-from ..ai.openrouter_sdk import AVAILABLE_MODELS, OpenRouterSDKClient, is_valid_model_key
+from ..ai.openrouter_sdk import (
+    AVAILABLE_MODELS,
+    OpenRouterSDKClient,
+    get_available_models_for_provider,
+    is_valid_model_key,
+)
 from ..game_engine.engine import GameConfig, GameEngine
 from ..game_engine.history import GameHistory, init_database
 from ..game_engine.roster import ARCHETYPES, ROSTER_PLAYERS, VALID_ARCHETYPES, pick_mystery_word
@@ -282,10 +287,7 @@ async def api_status(request: Request):
         "visuals_enabled": bool(artist and artist.enabled),
         "visuals_model": artist.active_model if artist and artist.enabled else None,
         "visuals_backend": artist.active_backend if artist and artist.enabled else None,
-        "available_models": {
-            key: {"name": info["name"], "provider": info["provider"]}
-            for key, info in AVAILABLE_MODELS.items()
-        },
+        "available_models": get_available_models_for_provider(getattr(llm_client, "provider", None)),
         "roster": ROSTER_PLAYERS,
         "archetypes": {
             key: {"id": val["id"], "label": val["label"], "short_desc": val["short_desc"]}

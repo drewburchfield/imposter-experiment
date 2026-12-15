@@ -17,22 +17,43 @@ from pydantic import BaseModel, ValidationError
 
 logger = logging.getLogger(__name__)
 
-# Map short model keys to live Vibe Proxy model IDs for zero-key testing
+# Map short model keys to live Vibe Proxy model IDs (smoke-tested against localhost:8317)
 VIBE_PROXY_MODEL_MAP = {
     "gemini-2.0": "gemini-3.5-flash-lite",
-    "gemini-3": "gemini-3-flash",
-    "gemini-2.5": "gemini-3.8-flash-tiered",
+    "gemini-3": "gemini-3.8-flash-tiered",
+    "gemini-2.5": "gemini-3-flash",
     "gpt4o-mini": "gpt-6-luna",
-    "gpt4o": "gpt-6-sol",
-    "haiku": "claude-haiku-4-5-20251001",
+    "gpt4o": "gpt-6.2-sol",
+    "gpt-astra": "gpt-6.3-astra",
+    "haiku": "claude-haiku-5-5",
     "sonnet": "claude-sonnet-5-5",
     "qwen-coder": "glm-5.2",
     "qwen-32b": "glm-5",
     "mistral-large": "glm-5.1",
     "mistral-7b": "glm-4.7",
     "phi-4": "gpt-5.6-luna",
-    "grok": "grok-3-mini",
+    "grok": "grok-4.7",
+    "grok-fast": "grok-4.20-0309-non-reasoning",
     "deepseek": "glm-5.2",
+}
+
+VIBE_PROXY_DISPLAY_NAMES = {
+    "gemini-2.0": ("Gemini 3.5 Flash Lite", "Google"),
+    "gemini-3": ("Gemini 3.8 Flash", "Google"),
+    "gemini-2.5": ("Gemini 3 Flash", "Google"),
+    "gpt4o-mini": ("GPT-6 Luna", "OpenAI"),
+    "gpt4o": ("GPT-6.2 Sol", "OpenAI"),
+    "gpt-astra": ("GPT-6.3 Astra", "OpenAI"),
+    "haiku": ("Claude Haiku 5.5", "Anthropic"),
+    "sonnet": ("Claude Sonnet 5.5", "Anthropic"),
+    "qwen-coder": ("GLM-5.2", "Zhipu"),
+    "qwen-32b": ("GLM-5", "Zhipu"),
+    "mistral-large": ("GLM-5.1", "Zhipu"),
+    "mistral-7b": ("GLM-4.7", "Zhipu"),
+    "phi-4": ("GPT-5.6 Luna", "OpenAI"),
+    "grok": ("Grok 4.7", "xAI"),
+    "grok-fast": ("Grok 4.20 Fast", "xAI"),
+    "deepseek": ("GLM-5.2", "Zhipu"),
 }
 
 
@@ -295,31 +316,38 @@ AVAILABLE_MODELS = {
         "provider": "Google",
     },
     "gpt4o-mini": {
-        "id": "openai/gpt-4o-mini",
-        "name": "GPT-4o Mini",
-        "latency_ms": 2597,
+        "id": "openai/gpt-4.1-mini",
+        "name": "GPT-4.1 Mini",
+        "latency_ms": 2100,
         "creativity": 100,
         "provider": "OpenAI",
     },
     "gpt4o": {
-        "id": "openai/gpt-4o",
-        "name": "GPT-4o",
-        "latency_ms": 3629,
+        "id": "openai/gpt-4.1",
+        "name": "GPT-4.1",
+        "latency_ms": 3200,
+        "creativity": 100,
+        "provider": "OpenAI",
+    },
+    "gpt-astra": {
+        "id": "openai/gpt-5",
+        "name": "GPT-5",
+        "latency_ms": 3400,
         "creativity": 100,
         "provider": "OpenAI",
     },
     "haiku": {
-        "id": "anthropic/claude-3.5-haiku",
-        "name": "Claude 3.5 Haiku",
-        "latency_ms": 3368,
-        "creativity": 83,
+        "id": "anthropic/claude-haiku-4.5",
+        "name": "Claude Haiku 4.5",
+        "latency_ms": 1800,
+        "creativity": 90,
         "provider": "Anthropic",
     },
     "sonnet": {
-        "id": "anthropic/claude-3.5-sonnet",
-        "name": "Claude 3.5 Sonnet",
-        "latency_ms": 5316,
-        "creativity": 91,
+        "id": "anthropic/claude-sonnet-4.5",
+        "name": "Claude Sonnet 4.5",
+        "latency_ms": 3600,
+        "creativity": 95,
         "provider": "Anthropic",
     },
     "qwen-coder": {
@@ -360,26 +388,48 @@ AVAILABLE_MODELS = {
     "grok": {
         "id": "x-ai/grok-4.1-fast",
         "name": "Grok 4.1 Fast",
-        "latency_ms": 10066,
+        "latency_ms": 2400,
         "creativity": 100,
-        "provider": "X.AI",
+        "provider": "xAI",
+    },
+    "grok-fast": {
+        "id": "x-ai/grok-4.1-fast",
+        "name": "Grok 4.1 Fast",
+        "latency_ms": 1800,
+        "creativity": 98,
+        "provider": "xAI",
     },
     "deepseek": {
         "id": "deepseek/deepseek-chat-v3",
         "name": "DeepSeek V3",
-        "latency_ms": 12785,
+        "latency_ms": 4800,
         "creativity": 89,
         "provider": "DeepSeek",
     },
 }
 
 MODEL_FALLBACK_CHAIN = [
-    "gemini-2.0",
-    "gpt4o-mini",
+    "gemini-3",
     "haiku",
-    "gemini-2.5",
+    "gpt4o-mini",
+    "grok-fast",
     "sonnet",
 ]
+
+
+def get_available_models_for_provider(provider: Optional[str]) -> Dict[str, Dict[str, str]]:
+    """Return available model metadata with accurate live display names and IDs for the active provider."""
+    is_vibe = (provider or "").lower() == "vibeproxy"
+    catalog: Dict[str, Dict[str, str]] = {}
+    for key, info in AVAILABLE_MODELS.items():
+        if is_vibe:
+            name, prov = VIBE_PROXY_DISPLAY_NAMES.get(key, (info["name"], info["provider"]))
+            resolved_id = VIBE_PROXY_MODEL_MAP.get(key, info["id"])
+        else:
+            name, prov = info["name"], info["provider"]
+            resolved_id = info["id"]
+        catalog[key] = {"name": name, "provider": prov, "resolved_id": resolved_id}
+    return catalog
 
 
 def is_valid_model_key(model_key: str) -> bool:

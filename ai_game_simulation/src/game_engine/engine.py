@@ -40,13 +40,15 @@ from .validation import check_win_condition, resolve_vote_tie, validate_clue
 
 logger = logging.getLogger(__name__)
 
-# Default model distribution across diverse providers
+# Default model distribution across diverse frontier labs
 DEFAULT_MODEL_DISTRIBUTION = {
-    "gemini-3": 2,      # Fastest - Google
-    "gemini-2.5": 2,    # Fast + creative - Google
-    "gpt4o-mini": 2,    # Reliable - OpenAI
-    "haiku": 1,         # Strategic reasoning - Anthropic
-    "qwen-coder": 1,    # Open source - Qwen
+    "gemini-3": 2,      # Google (Gemini 3.8 Flash / Gemini 3 Flash)
+    "gpt4o-mini": 2,    # OpenAI (GPT-6 Luna / GPT-4.1 Mini)
+    "haiku": 2,         # Anthropic (Claude Haiku 5.5 / Haiku 4.5)
+    "grok": 1,          # xAI (Grok 4.7 / Grok 4.1 Fast)
+    "sonnet": 1,        # Anthropic (Claude Sonnet 5.5 / Sonnet 4.5)
+    "qwen-coder": 1,    # Open weights (GLM-5.2 / Qwen3 Coder)
+    "gpt-astra": 1,     # OpenAI creative flagship (GPT-6.3 Astra / GPT-5)
 }
 
 try:

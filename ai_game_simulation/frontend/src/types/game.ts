@@ -198,7 +198,7 @@ export interface ServerStatus {
   visuals_enabled: boolean;
   visuals_model: string | null;
   visuals_backend: string | null;
-  available_models?: Record<string, { name: string; provider: string }>;
+  available_models?: Record<string, { name: string; provider: string; resolved_id?: string }>;
   roster?: Array<{ name: string; initials: string; accent: string }>;
   archetypes?: Record<string, { id: ArchetypeId; label: string; short_desc: string }>;
 }

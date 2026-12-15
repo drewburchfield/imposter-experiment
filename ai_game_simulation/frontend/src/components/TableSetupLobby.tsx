@@ -421,7 +421,7 @@ export function TableSetupLobby({
                           <option value="">Auto-mix model</option>
                           {modelKeys.map((key) => (
                             <option key={key} value={key}>
-                              {formatModelLabel(key)}
+                              {formatModelLabel(key, serverStatus?.available_models)}
                             </option>
                           ))}
                         </select>

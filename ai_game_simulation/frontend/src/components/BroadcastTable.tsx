@@ -45,6 +45,7 @@ interface BroadcastTableProps {
   onNewGame: () => void;
   onGeneratePoster?: () => Promise<void>;
   isGeneratingPoster?: boolean;
+  modelCatalog?: Record<string, { name: string; provider: string; resolved_id?: string }>;
 }
 
 function getSeatPositionStyle(index: number, total: number): { left: string; top: string } {
@@ -85,6 +86,7 @@ export function BroadcastTable({
   onNewGame,
   onGeneratePoster,
   isGeneratingPoster = false,
+  modelCatalog,
 }: BroadcastTableProps) {
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null);
   const [humanGuessId, setHumanGuessId] = useState<string | null>(null);
@@ -549,7 +551,7 @@ export function BroadcastTable({
                       </div>
                       <div className="bt-seat-sub">
                         {showTech
-                          ? formatModelLabel(player.model)
+                          ? formatModelLabel(player.model, modelCatalog)
                           : ARCHETYPE_META[info.archetype].label}
                       </div>
                     </div>
@@ -705,7 +707,7 @@ export function BroadcastTable({
                       </strong>
                       {showTech && (
                         <span style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
-                          {formatModelLabel(selectedPlayer.model)}
+                          {formatModelLabel(selectedPlayer.model, modelCatalog)}
                         </span>
                       )}
                     </div>

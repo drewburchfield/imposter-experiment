@@ -199,14 +199,25 @@ export function getPlayerDisplay(
   return { name, initials, accent, archetype };
 }
 
-export function formatModelLabel(modelKey: string): string {
+export function formatModelLabel(
+  modelKey: string,
+  catalog?: Record<string, { name: string; provider: string; resolved_id?: string }>,
+): string {
+  if (catalog && catalog[modelKey]?.name) {
+    return catalog[modelKey].name;
+  }
   const map: Record<string, string> = {
-    'gemini-3': 'Gemini 3 Flash',
-    'gemini-2.5': 'Gemini 2.5 Flash',
-    'gpt4o-mini': 'GPT-4o / Luna',
-    haiku: 'Claude Haiku 4.5',
-    'qwen-coder': 'Qwen / GLM',
-    'grok-fast': 'Grok Fast',
+    'gemini-3': 'Gemini 3.8 Flash',
+    'gemini-2.5': 'Gemini 3 Flash',
+    'gemini-2.0': 'Gemini 3.5 Flash Lite',
+    'gpt4o-mini': 'GPT-6 Luna',
+    gpt4o: 'GPT-6.2 Sol',
+    'gpt-astra': 'GPT-6.3 Astra',
+    haiku: 'Claude Haiku 5.5',
+    sonnet: 'Claude Sonnet 5.5',
+    grok: 'Grok 4.7',
+    'grok-fast': 'Grok 4.20 Fast',
+    'qwen-coder': 'GLM-5.2',
   };
   return map[modelKey] ?? modelKey;
 }

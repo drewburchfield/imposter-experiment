@@ -439,6 +439,7 @@ export function App() {
       onNewGame={handleNewGame}
       onGeneratePoster={serverStatus?.visuals_enabled ? handleGeneratePoster : undefined}
       isGeneratingPoster={isGeneratingPoster}
+      modelCatalog={serverStatus?.available_models}
     />
   );
 }
