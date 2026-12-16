@@ -163,10 +163,10 @@ class FakeNanoBananaArtist:
 
 
 class FakeDecisionsClient:
-    """Deterministic fake System 1 (gemini-decision-1) client."""
+    """Deterministic fake System 1 (gemini-decision-2) client."""
 
     enabled = True
-    model = "gemini-decision-1"
+    model = "gemini-decision-2"
 
     def __init__(self):
         self.calls = []
@@ -356,7 +356,7 @@ async def test_gemini_decisions_client_sends_all_three_question_types(monkeypatc
         active_players=["Player_1", "Player_2", "Player_3", "Player_4"],
     )
 
-    assert captured["model"] == "gemini-decision-1"
+    assert captured["model"] == "gemini-decision-2"
     assert captured["questions"]["is_giveaway"]["type"] == "noul"
     assert captured["questions"]["clue_quality"]["type"] == "score"
     assert captured["questions"]["top_suspect"]["type"] == "choice"

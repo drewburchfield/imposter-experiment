@@ -1,7 +1,7 @@
 """
 GameEngine - Orchestrates the imposter game with:
 - System 2 AI players (OpenRouter or local Vibe Proxy)
-- System 1 referee & live suspicion radar (Google Gemini Decisions API, gemini-decision-1)
+- System 1 referee & live suspicion radar (Google Gemini Decisions API, gemini-decision-2)
 - Nano Banana 3 visual artist ("Imposter's Mind's Eye" round boards + Case File Poster)
 - Post-game popcorn discussion table talk
 """

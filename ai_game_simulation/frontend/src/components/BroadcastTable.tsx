@@ -837,7 +837,7 @@ export function BroadcastTable({
                   <>
                     <div className="bt-card">
                       <div className="bt-card-title">
-                        <span>Instant Read {showTech ? '· gemini-decision-1' : '· Gut Check'}</span>
+                        <span>Instant Read {showTech ? `· ${latestS1?.model || 'gemini-decision-2'}` : '· Gut Check'}</span>
                         <span style={{ color: '#5eead4' }}>
                           {latestS1
                             ? showTech

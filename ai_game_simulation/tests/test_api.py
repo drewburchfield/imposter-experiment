@@ -39,7 +39,7 @@ def test_api_status_exposes_system1_metadata(test_client):
     assert res.status_code == 200
     body = res.json()
     assert body["system1_enabled"] is True
-    assert body["system1_model"] == "gemini-decision-1"
+    assert body["system1_model"] == "gemini-decision-2"
     assert "haiku" in body["available_models"]
 
 

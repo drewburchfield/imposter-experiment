@@ -1,5 +1,5 @@
 """
-Google Gemini Decisions API (gemini-decision-1) client.
+Google Gemini Decisions API (gemini-decision-2) client.
 
 Showcases a "System 1" model (fast, reflexive, closed-set evaluation with zero
 output tokens and calibrated probabilities) alongside the "System 2" generative
@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_DECISIONS_MODEL = "gemini-decision-1"
+DEFAULT_DECISIONS_MODEL = "gemini-decision-2"
 
 CLUE_QUALITY_RUBRIC = [
     "Unrelated, off-topic, or nonsensical for the secret word (strong imposter tell).",
@@ -44,7 +44,7 @@ CLUE_QUALITY_LABELS = [
 
 @dataclass
 class System1ClueEvaluation:
-    """Structured result from a single gemini-decision-1 forward pass."""
+    """Structured result from a single gemini-decision-2 forward pass."""
     model: str
     round_num: int
     player_id: str
@@ -104,7 +104,7 @@ class System1ClueEvaluation:
 
 class GeminiDecisionsClient:
     """
-    Async wrapper around Google's Gemini Decisions API (gemini-decision-1).
+    Async wrapper around Google's Gemini Decisions API (gemini-decision-2).
 
     Gracefully reports `enabled = False` when GEMINI_API_KEY is unset or the
     SDK is unavailable, so the core game continues running without interruption.

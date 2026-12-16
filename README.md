@@ -44,7 +44,7 @@ We built a Monte Carlo simulator to watch thousands of runs converge to 1.61%. O
   - **X-Ray**: Watch every player's inner commentary, live suspicion bars, and what the imposter is picturing.
   - **Under the Hood**: Inspect exact model IDs, turn latencies, token counts, and System 1 vs System 2 comparison metrics.
 - **Hot Seat Cross-Examination**: Before ballots drop, the top suspects face direct 1-on-1 questions from the table and defend their clues under pressure.
-- **System 1 Referee & Live Suspicion Radar (`gemini-decision-1`)**: Powered by Google's Gemini Decisions API. After every clue, a single ~200ms forward pass scores clue craft (`score`), giveaway risk (`noul`), and calibrated per-player imposter probabilities (`noul` + `choice`) with **0 output tokens**.
+- **System 1 Referee & Live Suspicion Radar (`gemini-decision-2`)**: Powered by Google's Gemini Decisions API. After every clue, a single ~200ms forward pass scores clue craft (`score`), giveaway risk (`noul`), and calibrated per-player imposter probabilities (`noul` + `choice`) with **0 output tokens**.
 - **Nano Banana 3 Visual Storytelling (`gemini-nano-banana-3`)**: Paints "What the Imposter Pictures" after each clue round using only the category and public clues (never the secret word), plus a downloadable Tech-Noir Case File Poster at reveal. Falls back cleanly to Vibe Proxy (`gemini-3.1-flash-image`) for local testing.
 - **Player-Count-Scaled Skill Disparity**: 4 to 5 player tables play balanced (`sharp`), 6 to 7 player tables introduce subtle style variation (`sharp` + `casual`), and 8 to 12 player party tables unlock the full `sharp` / `casual` / `wildcard` / `rookie` spread, with per-seat overrides in the customizer.
 - **Post-Game Table Talk & SQLite Replays**: Revealed imposters and civilians react after the vote, and every completed match saves to SQLite for instant replay.
@@ -80,7 +80,7 @@ pip install -r requirements.txt
 
 cp .env.example .env
 # Add OPENROUTER_API_KEY (or VIBE_PROXY_URL for local testing)
-# Optional: add GEMINI_API_KEY for System 1 (gemini-decision-1) and Nano Banana 3
+# Optional: add GEMINI_API_KEY for System 1 (gemini-decision-2) and Nano Banana 3
 ```
 
 **Run Locally (Single Server):**
@@ -117,7 +117,7 @@ npm run lint && npm run build && npm audit --audit-level=high
 ### System 1 + System 2 Design
 
 - **System 2 Players (`OpenRouterSDKClient`)**: Each seat is an independent generative LLM returning structured Pydantic JSON (`ClueResponse`, `CrossExamQuestionResponse`, `CrossExamDefenseResponse`, `SingleVoteResponse`, `DiscussionMessageResponse`) with per-action token limits and automatic model fallback. Supports both **OpenRouter** in production and zero-key local **Vibe Proxy** for development.
-- **System 1 Referee (`GeminiDecisionsClient`)**: Evaluates every clue against the current board via Google's `gemini-decision-1` Decisions API in a single forward pass with zero output tokens.
+- **System 1 Referee (`GeminiDecisionsClient`)**: Evaluates every clue against the current board via Google's `gemini-decision-2` Decisions API in a single forward pass with zero output tokens.
 - **Visual Engine (`NanoBananaArtist`)**: Runs asynchronous round sketches (`minds_eye`) while gameplay continues and generates idempotent, rate-limited Case File Posters (`POST /api/game/{id}/poster`).
 
 ### Project Layout
@@ -151,7 +151,7 @@ OPENROUTER_API_KEY=sk-or-v1-...
 # LLM_PROVIDER=vibeproxy
 # VIBE_PROXY_URL=http://localhost:8317/v1
 
-# Google AI Studio key -> enables System 1 (gemini-decision-1) + Nano Banana 3
+# Google AI Studio key -> enables System 1 (gemini-decision-2) + Nano Banana 3
 GEMINI_API_KEY=...
 
 # Storage & logging

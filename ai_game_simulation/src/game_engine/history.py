@@ -254,7 +254,7 @@ class GameHistory:
                 )
 
     def save_system1_analysis(self, evaluation_event: Dict[str, Any]) -> None:
-        """Record a System 1 (gemini-decision-1) clue evaluation."""
+        """Record a System 1 (gemini-decision-2) clue evaluation."""
         self.add_event(
             "system1_analysis",
             evaluation_event,
@@ -273,7 +273,7 @@ class GameHistory:
                         self.game_id,
                         evaluation_event.get("round"),
                         evaluation_event.get("player_id", "referee"),
-                        evaluation_event.get("model", "gemini-decision-1"),
+                        evaluation_event.get("model", "gemini-decision-2"),
                         "system1_referee",
                         "system1_analysis",
                         json.dumps(evaluation_event),
