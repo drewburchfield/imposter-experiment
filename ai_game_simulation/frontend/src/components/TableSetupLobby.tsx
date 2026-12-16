@@ -213,7 +213,7 @@ export function TableSetupLobby({
     <div className="lobby-shell">
       <nav className="lobby-nav">
         <div className="lobby-brand">
-          <img src="/brand-icon.png" alt="" className="lobby-brand-icon" width={28} height={28} />
+          <img src="/brand-icon.png" alt="The Imposter Experiment" className="lobby-brand-icon" width={44} height={44} />
           <span className="lobby-title">The Imposter Experiment</span>
         </div>
         <div className="lobby-nav-right">

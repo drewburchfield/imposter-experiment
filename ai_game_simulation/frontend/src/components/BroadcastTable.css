@@ -30,12 +30,11 @@
 }
 
 .bt-brand-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 6px;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
   display: block;
   object-fit: cover;
-  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .bt-title {

@@ -248,7 +248,7 @@ export function BroadcastTable({
     <div className="bt-shell">
       <header className="bt-topbar">
         <div className="bt-brand">
-          <img src="/brand-icon.png" alt="" className="bt-brand-icon" width={26} height={26} />
+          <img src="/brand-icon.png" alt="The Imposter Experiment" className="bt-brand-icon" width={36} height={36} />
           <span className="bt-title">Imposter Experiment</span>
           <span className={`bt-word-pill ${!revealSpoilers ? 'masked' : ''}`}>
             {revealSpoilers ? (
