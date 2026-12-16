@@ -29,12 +29,13 @@
   flex-wrap: wrap;
 }
 
-.bt-logo-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--accent-amber);
-  box-shadow: 0 0 12px rgba(245, 158, 11, 0.7);
+.bt-brand-icon {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: block;
+  object-fit: cover;
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
 .bt-title {
