@@ -179,6 +179,31 @@ export function BroadcastTable({
 
   const activeStageIdx = phaseOrder.findIndex((p) => p.id === activeStageKey);
 
+  const roundCluesCount = clues.filter((c) => c.round === Math.max(1, currentRound)).length;
+  const activeSeatCount = Math.max(1, players.length - eliminatedSet.size);
+
+  const progressText = (() => {
+    if (isComplete) return `${clues.length} clues · ${votes.length} votes`;
+    if (currentThinking) {
+      return `Turn ${currentThinking.player_index} of ${currentThinking.total_players}`;
+    }
+    if (currentPhase === 'clues') {
+      return `${roundCluesCount} of ${activeSeatCount} clues in`;
+    }
+    if (currentPhase === 'cross_exam') {
+      return `${crossExams.length} of 2 exchanges`;
+    }
+    if (currentPhase === 'voting') {
+      const latestRound = latestVote?.voting_round ?? 1;
+      const roundVotes = votes.filter((v) => v.voting_round === latestRound).length;
+      return `${roundVotes} of ${activeSeatCount} ballots cast`;
+    }
+    if (currentPhase === 'discussion') {
+      return `${discussions.length} reactions`;
+    }
+    return '';
+  })();
+
   const stageHeadline = (() => {
     if (isComplete) {
       return result?.winner === 'civilians'
@@ -189,11 +214,11 @@ export function BroadcastTable({
       const thinkerName = displayOf(currentThinking.player_id).name;
       if (currentThinking.action === 'clue') return `${thinkerName} is choosing a one-word clue...`;
       if (currentThinking.action === 'cross_exam_question')
-        return `${thinkerName} is asking a Hot Seat question...`;
+        return `${thinkerName} is putting a suspect on the Hot Seat...`;
       if (currentThinking.action === 'cross_exam_reply')
-        return `${thinkerName} is answering on the Hot Seat...`;
+        return `${thinkerName} is defending themselves on the Hot Seat...`;
       if (currentThinking.action === 'vote') return `${thinkerName} is deciding who to vote out...`;
-      return `${thinkerName} is jumping into post-game table talk...`;
+      return `${thinkerName} is reacting to the reveal...`;
     }
     if (currentPhase === 'cross_exam') {
       return 'Top suspects answer one direct question before the AI players vote.';
@@ -282,13 +307,14 @@ export function BroadcastTable({
 
       <main className="bt-workspace">
         <section className="bt-stage">
-          <div className="bt-subbar">
+          <div className={`bt-subbar ${currentThinking ? 'live-active' : ''}`}>
             <div className="bt-phase-caption">
+              {currentThinking && <span className="bt-pulse-dot" aria-hidden="true" />}
               <span className={`bt-live-badge ${currentThinking ? 'thinking' : ''}`}>
                 {isComplete
                   ? 'Reveal'
                   : currentPhase === 'clues'
-                    ? `Round ${Math.max(1, currentRound)} of ${Math.max(1, totalRounds)}`
+                    ? `Round ${Math.max(1, currentRound)} of ${Math.max(1, totalRounds)} · Clues`
                     : currentPhase === 'cross_exam'
                       ? 'Hot Seat'
                       : currentPhase === 'voting'
@@ -299,11 +325,14 @@ export function BroadcastTable({
               </span>
               <span className="bt-phase-desc">{stageHeadline}</span>
             </div>
-            {isReplay && (
-              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#94a3b8' }}>
-                Saved Game Replay
-              </span>
-            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              {progressText && <span className="bt-progress-chip">{progressText}</span>}
+              {isReplay && (
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: '#94a3b8' }}>
+                  Saved Replay
+                </span>
+              )}
+            </div>
           </div>
 
           {errorMessage && <div className="bt-error-banner">{errorMessage}</div>}
@@ -311,6 +340,12 @@ export function BroadcastTable({
           {/* Elliptical Broadcast Round Table */}
           <div className="bt-table-canvas">
             <div className="bt-felt">
+              {!isComplete && currentThinking && (
+                <div className="bt-felt-thinking-pill">
+                  <span className="bt-pulse-dot" aria-hidden="true" />
+                  <span>{stageHeadline}</span>
+                </div>
+              )}
               {isComplete && result ? (
                 <div className="bt-showdown">
                   <div className="bt-felt-label">
@@ -545,6 +580,7 @@ export function BroadcastTable({
                     <div style={{ minWidth: 0 }}>
                       <div className="bt-seat-name-row">
                         <span className="bt-seat-name">{info.name}</span>
+                        {isThinking && <span className="bt-pill-mini thinking">Thinking</span>}
                         {isImposterVisible && <span className="bt-pill-mini imposter">Imposter</span>}
                         {isHumanPick && <span className="bt-pill-mini pick">Your Guess</span>}
                         {isEliminated && <span className="bt-pill-mini out">Out</span>}
