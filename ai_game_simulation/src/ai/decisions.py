@@ -278,40 +278,53 @@ class GeminiDecisionsClient:
             return None
 
         latency_ms = int((time.perf_counter() - start) * 1000)
-        answers = response.answers or {}
+        try:
+            answers = getattr(response, "answers", None) or {}
+            if not isinstance(answers, dict) or not answers:
+                logger.warning("Gemini Decisions API returned empty answers; skipping evaluation")
+                return None
 
-        giveaway_ans = answers.get("is_giveaway")
-        giveaway_prob = float(getattr(giveaway_ans, "noul", 0.0)) if giveaway_ans else 0.0
-        giveaway_conf = float(getattr(giveaway_ans, "confidence", 0.0)) if giveaway_ans else 0.0
+            giveaway_ans = answers.get("is_giveaway")
+            quality_ans = answers.get("clue_quality")
+            if giveaway_ans is None and quality_ans is None and not any(
+                f"suspect_{pid}" in answers for pid in spoken_players
+            ):
+                logger.warning("Gemini Decisions API response missing expected answer keys; skipping")
+                return None
 
-        quality_ans = answers.get("clue_quality")
-        quality_score = float(getattr(quality_ans, "score", 2.0)) if quality_ans else 2.0
-        quality_conf = float(getattr(quality_ans, "confidence", 0.0)) if quality_ans else 0.0
-        quality_idx = max(0, min(len(CLUE_QUALITY_LABELS) - 1, round(quality_score)))
-        quality_label = CLUE_QUALITY_LABELS[quality_idx]
+            giveaway_prob = float(getattr(giveaway_ans, "noul", 0.0)) if giveaway_ans is not None else 0.0
+            giveaway_conf = float(getattr(giveaway_ans, "confidence", 0.0)) if giveaway_ans is not None else 0.0
 
-        suspicion_scores: Dict[str, float] = {}
-        for pid in spoken_players:
-            ans = answers.get(f"suspect_{pid}")
-            if ans is not None and hasattr(ans, "noul"):
-                suspicion_scores[pid] = float(ans.noul)
+            quality_score = float(getattr(quality_ans, "score", 2.0)) if quality_ans is not None else 2.0
+            quality_conf = float(getattr(quality_ans, "confidence", 0.0)) if quality_ans is not None else 0.0
+            quality_idx = max(0, min(len(CLUE_QUALITY_LABELS) - 1, round(quality_score)))
+            quality_label = CLUE_QUALITY_LABELS[quality_idx]
 
-        top_suspect: Optional[str] = None
-        top_suspect_prob: Optional[float] = None
-        top_suspect_dist: Dict[str, float] = {}
-        top_ans = answers.get("top_suspect")
-        if top_ans is not None and hasattr(top_ans, "choice"):
-            top_suspect = str(top_ans.choice)
-            top_suspect_prob = float(getattr(top_ans, "confidence", 0.0))
-            raw_probs = getattr(top_ans, "probabilities", None) or {}
-            top_suspect_dist = {str(k): float(v) for k, v in raw_probs.items()}
-        elif suspicion_scores:
-            top_suspect = max(suspicion_scores, key=suspicion_scores.get)
-            top_suspect_prob = suspicion_scores[top_suspect]
+            suspicion_scores: Dict[str, float] = {}
+            for pid in spoken_players:
+                ans = answers.get(f"suspect_{pid}")
+                if ans is not None and getattr(ans, "noul", None) is not None:
+                    suspicion_scores[pid] = float(ans.noul)
 
-        usage = getattr(response, "usage", None)
-        input_tokens = int(getattr(usage, "total_input_tokens", 0) or 0) if usage else 0
-        output_tokens = int(getattr(usage, "total_output_tokens", 0) or 0) if usage else 0
+            top_suspect: Optional[str] = None
+            top_suspect_prob: Optional[float] = None
+            top_suspect_dist: Dict[str, float] = {}
+            top_ans = answers.get("top_suspect")
+            if top_ans is not None and getattr(top_ans, "choice", None) is not None:
+                top_suspect = str(top_ans.choice)
+                top_suspect_prob = float(getattr(top_ans, "confidence", 0.0) or 0.0)
+                raw_probs = getattr(top_ans, "probabilities", None) or {}
+                top_suspect_dist = {str(k): float(v) for k, v in raw_probs.items() if v is not None}
+            elif suspicion_scores:
+                top_suspect = max(suspicion_scores, key=suspicion_scores.get)
+                top_suspect_prob = suspicion_scores[top_suspect]
+
+            usage = getattr(response, "usage", None)
+            input_tokens = int(getattr(usage, "total_input_tokens", 0) or 0) if usage else 0
+            output_tokens = int(getattr(usage, "total_output_tokens", 0) or 0) if usage else 0
+        except Exception as exc:
+            logger.warning("Failed to parse Gemini Decisions API response (skipping): %s", exc)
+            return None
 
         evaluation = System1ClueEvaluation(
             model=self.model,

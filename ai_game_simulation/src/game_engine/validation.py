@@ -53,20 +53,16 @@ def validate_clue(
             message=f"{player_id} submitted an empty clue.",
         )
 
-    # Rule 0: Cannot repeat a clue already given
-    if previous_clues:
-        normalized_prev = {c.lower().strip() for c in previous_clues}
-        if clue_norm in normalized_prev:
-            return ValidationResult(
-                valid=False,
-                reason="duplicate_clue",
-                game_over=False,
-                message=f"{player_id} repeated clue '{clue}' - clues must be unique!",
-            )
-
-    # Rule 1: Exact match with secret word
+    # Rule 1: Exact match with secret word (checked before duplicate check so a civilian leak cannot be masked)
     if clue_norm == word_norm:
         if role == PlayerRole.IMPOSTER:
+            if previous_clues and clue_norm in {c.lower().strip() for c in previous_clues}:
+                return ValidationResult(
+                    valid=False,
+                    reason="duplicate_clue",
+                    game_over=False,
+                    message=f"{player_id} repeated clue '{clue}' - clues must be unique!",
+                )
             return ValidationResult(
                 valid=True,
                 reason="imposter_said_word",
@@ -79,6 +75,17 @@ def validate_clue(
             game_over=True,
             message=f"{player_id} broke the rule by saying the secret word '{clue}'! Game over.",
         )
+
+    # Rule 2: Cannot repeat a clue already given
+    if previous_clues:
+        normalized_prev = {c.lower().strip() for c in previous_clues}
+        if clue_norm in normalized_prev:
+            return ValidationResult(
+                valid=False,
+                reason="duplicate_clue",
+                game_over=False,
+                message=f"{player_id} repeated clue '{clue}' - clues must be unique!",
+            )
 
     # Rule 2: Morphological / stem containment for non-imposters only
     if role == PlayerRole.NON_IMPOSTER and len(word_norm) > 3:

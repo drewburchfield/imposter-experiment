@@ -67,9 +67,10 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
   const lastContentDisplayTimeRef = useRef<number>(0);
   const playbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const hasStreamFinished = activeState.eventQueue.some(
-    (e) => e.type === 'game_complete' || e.type === 'error'
-  );
+  const hasStreamFinished =
+    activeState.connectionStatus === 'error' ||
+    activeState.connectionStatus === 'disconnected' ||
+    activeState.eventQueue.some((e) => e.type === 'game_complete' || e.type === 'error');
   const isBuffering =
     isPlaying &&
     activeState.currentIndex >= activeState.eventQueue.length &&
@@ -97,7 +98,11 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
     eventSource.onmessage = (event) => {
       try {
         if (!event.data) return;
-        const gameEvent: GameEvent = JSON.parse(event.data);
+        const parsed: unknown = JSON.parse(event.data);
+        if (!parsed || typeof parsed !== 'object' || typeof (parsed as { type?: unknown }).type !== 'string') {
+          throw new Error('Malformed event payload');
+        }
+        const gameEvent = parsed as GameEvent;
 
         if (gameEvent.type === 'error') {
           gameCompletedRef.current = true;
@@ -153,9 +158,14 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
     };
   }, [gameId]);
 
-  // Speed-controlled playback loop (always schedules via timer to avoid sync setState in effect)
+  const nextQueuedEvent =
+    activeState.currentIndex < activeState.eventQueue.length
+      ? activeState.eventQueue[activeState.currentIndex]
+      : null;
+
+  // Speed-controlled playback loop (depends only on the next event, never the whole queue array)
   useEffect(() => {
-    if (!gameId || !isPlaying || activeState.currentIndex >= activeState.eventQueue.length) {
+    if (!gameId || !isPlaying || !nextQueuedEvent) {
       if (playbackTimerRef.current) {
         clearTimeout(playbackTimerRef.current);
         playbackTimerRef.current = null;
@@ -163,7 +173,7 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
       return;
     }
 
-    const nextEvent = activeState.eventQueue[activeState.currentIndex];
+    const nextEvent = nextQueuedEvent;
     const now = Date.now();
 
     let delay: number;
@@ -211,7 +221,7 @@ export function useGameStream(gameId: string | null): UseGameStreamResult {
     gameId,
     isPlaying,
     activeState.currentIndex,
-    activeState.eventQueue,
+    nextQueuedEvent,
     activeState.displayedEvents.length,
     speed,
   ]);

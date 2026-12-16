@@ -233,11 +233,14 @@ def build_cross_exam_defense_prompt(
             f'You ARE innocent and know the secret word is "{word}". Defend your clue naturally without '
             f'saying "{word}" directly. Mention a real connection or redirect suspicion if someone else looked shady.'
         )
+        hypothesis_example = "null"
     else:
         role_note = (
             f'You ARE the imposter (category: "{category}", secret word unknown). Stay calm, sound confident, '
-            f"defend your clue smoothly, and subtly shift suspicion onto another player whose clue looked odd."
+            f"defend your clue smoothly, and subtly shift suspicion onto another player whose clue looked odd. "
+            f'Include your current best guess for the secret word in "word_hypothesis".'
         )
+        hypothesis_example = '"your current best guess"'
 
     return f"""=== HOT SEAT · YOUR TURN TO ANSWER ===
 
@@ -255,7 +258,7 @@ Respond with JSON:
 {{
   "commentary": "Short in-character aside for spectators about how you are defending yourself (80 words max)",
   "reply": "Your 1-2 sentence answer spoken to the table",
-  "word_hypothesis": null
+  "word_hypothesis": {hypothesis_example}
 }}"""
 
 
@@ -323,10 +326,11 @@ def build_single_vote_prompt(
 
     if role == PlayerRole.NON_IMPOSTER:
         role_context = f"""
-The secret word was: "{word}"
+The secret word is: "{word}"
 
 You know the word. Look at the clues and Hot Seat answers and ask yourself: who was faking it?
 Focus on clues that were too generic, didn't quite fit "{word}", or dodged direct questions.
+Never say "{word}" directly in your public "reasoning" field so you don't leak it to surviving imposters.
 """
     else:
         role_context = f"""
@@ -427,6 +431,6 @@ Write a natural, punchy 1-2 sentence reaction as if chatting around a game table
 Respond with JSON:
 {{
   "message": "Your 1-2 sentence table-talk reaction",
-  "tone": "defensive|proud|analytical|playful|shocked",
+  "tone": "playful",
   "reply_to": null
 }}"""

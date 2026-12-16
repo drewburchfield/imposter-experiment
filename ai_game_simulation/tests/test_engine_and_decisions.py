@@ -430,6 +430,7 @@ async def test_full_game_with_clue_retry_system1_and_sqlite_persistence(tmp_path
     assert action_types.count("system1_analysis") == 4
     assert action_types.count("cross_exam") == 2
     assert action_types.count("vote") == 4
+    assert action_types.count("elimination") == 1
     assert action_types.count("discussion") == 4
     assert action_types.count("visual_artifact") == 2
 
@@ -486,3 +487,43 @@ def test_skill_disparity_scales_only_as_player_count_increases():
     eight = get_default_archetypes(8)
     assert len(eight) == 8
     assert {"sharp", "casual", "wildcard", "rookie"}.issubset(set(eight))
+
+
+def test_secret_word_leak_beats_duplicate_check_and_win_conditions():
+    from src.ai.openrouter_sdk import OpenRouterSDKClient
+    from src.game_engine.validation import check_win_condition
+
+    # Civilian saying the secret word ends the game even if an imposter guessed it earlier
+    leak = validate_clue(
+        clue="beach",
+        secret_word="beach",
+        player_id="Player_2",
+        role=PlayerRole.NON_IMPOSTER,
+        previous_clues=["beach"],
+    )
+    assert leak.valid is False
+    assert leak.game_over is True
+    assert leak.reason == "word_match"
+
+    # Win condition parity and victory boundaries
+    imposters = ["P1", "P2"]
+    in_progress = check_win_condition([], imposters, ["P1", "P2", "P3", "P4", "P5"], num_civilians=3)
+    assert in_progress.game_over is False
+    assert in_progress.winner is None
+
+    parity = check_win_condition(["P3"], imposters, ["P1", "P2", "P4", "P5"], num_civilians=3)
+    assert parity.game_over is True
+    assert parity.winner == "imposters"
+
+    civ_win = check_win_condition(["P1", "P2"], imposters, ["P3", "P4", "P5"], num_civilians=3)
+    assert civ_win.game_over is True
+    assert civ_win.winner == "civilians"
+
+    # Vibe Proxy client must never forward an OpenRouter API key
+    vp_client = OpenRouterSDKClient(
+        provider="vibeproxy",
+        api_key="sk-or-secret-should-not-leak",
+        base_url="http://localhost:8317/v1",
+    )
+    assert vp_client.provider == "vibeproxy"
+    assert vp_client.api_key == "vibe-proxy"

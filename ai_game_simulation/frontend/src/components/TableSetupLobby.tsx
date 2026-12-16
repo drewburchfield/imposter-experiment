@@ -175,6 +175,11 @@ export function TableSetupLobby({
     setNumRounds(preset.numRounds);
     setDefaultLens(preset.defaultLens);
     setSeatArchetypes({});
+    setSeatModels({});
+    setEnableSystem1(true);
+    setEnableCrossExam(true);
+    setEnableDiscussion(true);
+    setEnableVisuals(true);
     setCustomizeOpen(true);
   };
 
@@ -213,8 +218,8 @@ export function TableSetupLobby({
     <div className="lobby-shell">
       <nav className="lobby-nav">
         <div className="lobby-brand">
-          <img src="/brand-icon.png" alt="The Imposter Experiment" className="lobby-brand-icon" width={44} height={44} />
-          <span className="lobby-title">The Imposter Experiment</span>
+          <img src="/brand-icon.png" alt="The Imposter Experiment v2" className="lobby-brand-icon" width={44} height={44} />
+          <span className="lobby-title">The Imposter Experiment v2</span>
         </div>
         <div className="lobby-nav-right">
           <a href="/simulator" className="lobby-sim-link">

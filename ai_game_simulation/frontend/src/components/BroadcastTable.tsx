@@ -158,7 +158,7 @@ export function BroadcastTable({
   const humanHit = Boolean(humanGuessId && actualImposters.includes(humanGuessId));
   const s1Summary = result?.system1_summary ?? null;
   const s1TopId = s1Summary?.top_suspects?.[0] ?? latestS1?.top_suspect ?? null;
-  const s1Hit = Boolean(s1Summary && s1Summary.detection_accuracy > 0);
+  const s1Hit = Boolean(s1TopId && actualImposters.includes(s1TopId));
   const tableCaught = Boolean(result && result.detection_accuracy > 0);
 
   const phaseOrder: Array<{ id: 'clues' | 'cross_exam' | 'voting' | 'complete'; label: string }> = [
@@ -248,8 +248,8 @@ export function BroadcastTable({
     <div className="bt-shell">
       <header className="bt-topbar">
         <div className="bt-brand">
-          <img src="/brand-icon.png" alt="The Imposter Experiment" className="bt-brand-icon" width={36} height={36} />
-          <span className="bt-title">Imposter Experiment</span>
+          <img src="/brand-icon.png" alt="The Imposter Experiment v2" className="bt-brand-icon" width={36} height={36} />
+          <span className="bt-title">Imposter Experiment v2</span>
           <span className={`bt-word-pill ${!revealSpoilers ? 'masked' : ''}`}>
             {revealSpoilers ? (
               <>

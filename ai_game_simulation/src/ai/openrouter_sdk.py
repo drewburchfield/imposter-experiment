@@ -90,7 +90,7 @@ class OpenRouterSDKClient:
         if env_provider == "vibeproxy" or (not env_provider and base_url and "8317" in base_url):
             self.provider = "vibeproxy"
             resolved_base_url = (base_url or vibe_url or "http://localhost:8317/v1").rstrip("/")
-            resolved_key = api_key or "vibe-proxy"
+            resolved_key = "vibe-proxy"
         elif env_provider == "openrouter" or api_key or os.getenv("OPENROUTER_API_KEY"):
             self.provider = "openrouter"
             resolved_base_url = (base_url or "https://openrouter.ai/api/v1").rstrip("/")
@@ -158,7 +158,7 @@ class OpenRouterSDKClient:
         Make a single structured API call with retry + markdown-fenced JSON recovery.
         """
         async with self.semaphore:
-            model = model or self.default_model
+            model = model or self.resolve_model_id(self.default_model)
             logger.info("📤 LLM Call (%s): %s", self.provider, model)
 
             last_error: Optional[Exception] = None
@@ -220,8 +220,9 @@ class OpenRouterSDKClient:
                         exc,
                     )
 
+                    status_code = getattr(exc, "status_code", None)
                     error_str = str(exc).lower()
-                    if any(
+                    if status_code in (401, 402, 403) or any(
                         term in error_str
                         for term in ("unauthorized", "invalid api key", "authentication", "insufficient credits")
                     ):
@@ -386,8 +387,8 @@ AVAILABLE_MODELS = {
         "provider": "Microsoft",
     },
     "grok": {
-        "id": "x-ai/grok-4.1-fast",
-        "name": "Grok 4.1 Fast",
+        "id": "x-ai/grok-4",
+        "name": "Grok 4",
         "latency_ms": 2400,
         "creativity": 100,
         "provider": "xAI",

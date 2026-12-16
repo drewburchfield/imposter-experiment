@@ -72,7 +72,16 @@ class ManagedGameSession:
 
 
 game_sessions: Dict[str, ManagedGameSession] = {}
-active_games_semaphore: Optional[asyncio.Semaphore] = None
+active_running_games: int = 0
+_poster_locks: Dict[str, asyncio.Lock] = {}
+
+
+def _get_poster_lock(game_id: str) -> asyncio.Lock:
+    lock = _poster_locks.get(game_id)
+    if lock is None:
+        lock = asyncio.Lock()
+        _poster_locks[game_id] = lock
+    return lock
 
 
 def _get_usage_guard(request: Request) -> UsageGuard:
@@ -98,23 +107,24 @@ def _evict_expired_sessions() -> None:
 
 def _build_llm_client() -> Optional[OpenRouterSDKClient]:
     """Initialize OpenRouter or Vibe Proxy LLM client from environment."""
-    if os.getenv("LLM_PROVIDER", "").lower() == "vibeproxy" or (
-        not os.getenv("OPENROUTER_API_KEY") and os.getenv("VIBE_PROXY_URL")
+    provider_env = os.getenv("LLM_PROVIDER", "").lower().strip()
+    if provider_env == "vibeproxy" or (
+        provider_env != "openrouter"
+        and not os.getenv("OPENROUTER_API_KEY")
+        and os.getenv("VIBE_PROXY_URL")
     ):
         return OpenRouterSDKClient(provider="vibeproxy", base_url=os.getenv("VIBE_PROXY_URL"))
     api_key = os.getenv("OPENROUTER_API_KEY")
     if api_key:
-        return OpenRouterSDKClient(api_key=api_key)
+        return OpenRouterSDKClient(provider="openrouter", api_key=api_key)
     return None
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Initialize SQLite schema and shared AI clients on startup; close on shutdown."""
-    global active_games_semaphore
     init_database()
     get_art_dir()
-    active_games_semaphore = asyncio.Semaphore(MAX_CONCURRENT_GAMES)
 
     app.state.openrouter_client = _build_llm_client()
     app.state.decisions_client = GeminiDecisionsClient()
@@ -270,6 +280,13 @@ async def api_status(request: Request):
         request.app.state, "decisions_client", None
     )
     artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
+    try:
+        remaining_daily = await asyncio.to_thread(
+            _get_usage_guard(request).get_remaining_daily_games, MAX_GAMES_PER_DAY
+        )
+    except sqlite3.Error as exc:
+        logger.warning("Failed to read remaining daily games: %s", exc)
+        remaining_daily = MAX_GAMES_PER_DAY
     return {
         "app": "Imposter Mystery AI Game",
         "version": "3.1.0",
@@ -287,7 +304,7 @@ async def api_status(request: Request):
             for key, val in ARCHETYPES.items()
         },
         "turnstile_site_key": get_turnstile_site_key(),
-        "daily_games_remaining": _get_usage_guard(request).get_remaining_daily_games(MAX_GAMES_PER_DAY),
+        "daily_games_remaining": remaining_daily,
     }
 
 
@@ -298,13 +315,6 @@ async def create_game(payload: CreateGameRequest, request: Request):
     client_ip = get_client_ip(request)
     check_honeypot(payload.website_url, client_ip)
     await verify_turnstile_token(payload.turnstile_token, client_ip)
-
-    usage_guard = _get_usage_guard(request)
-    usage_guard.check_and_record_game(
-        client_ip,
-        max_per_ip_per_hour=MAX_GAMES_PER_IP_PER_HOUR,
-        max_global_per_day=MAX_GAMES_PER_DAY,
-    )
 
     openrouter_client: Optional[OpenRouterSDKClient] = getattr(
         request.app.state, "openrouter_client", None
@@ -318,6 +328,21 @@ async def create_game(payload: CreateGameRequest, request: Request):
                 detail="AI service is not configured. Set OPENROUTER_API_KEY or VIBE_PROXY_URL.",
             )
         request.app.state.openrouter_client = openrouter_client
+
+    usage_guard = _get_usage_guard(request)
+    try:
+        await asyncio.to_thread(
+            usage_guard.check_and_record_game,
+            client_ip,
+            max_per_ip_per_hour=MAX_GAMES_PER_IP_PER_HOUR,
+            max_global_per_day=MAX_GAMES_PER_DAY,
+        )
+    except sqlite3.Error as exc:
+        logger.error("Usage database error during game creation: %s", exc)
+        raise HTTPException(
+            status_code=503,
+            detail="Usage tracking database is temporarily unavailable. Please try again later.",
+        )
 
     decisions_client: Optional[GeminiDecisionsClient] = getattr(
         request.app.state, "decisions_client", None
@@ -396,6 +421,9 @@ async def create_game(payload: CreateGameRequest, request: Request):
 @app.get("/api/game/{game_id}/stream")
 async def stream_game(game_id: str):
     """Server-Sent Events stream of game progression driven by GameEngine.run_game()."""
+    global active_running_games
+    _evict_expired_sessions()
+
     session = game_sessions.get(game_id)
     if session is None:
         raise HTTPException(status_code=404, detail="Game not found")
@@ -406,43 +434,46 @@ async def stream_game(game_id: str):
             detail=f"Game stream already {session.status}. Start a new game to play again.",
         )
 
-    sem = active_games_semaphore or asyncio.Semaphore(MAX_CONCURRENT_GAMES)
-    if sem.locked():
+    if active_running_games >= MAX_CONCURRENT_GAMES:
         raise HTTPException(
             status_code=503,
             detail="Server is currently running the maximum number of concurrent games. Please try again shortly.",
         )
 
+    # Reserve both the session and concurrency slot synchronously before any await
     session.status = "running"
+    active_running_games += 1
     event_queue: asyncio.Queue = asyncio.Queue()
 
     async def emit_event(event: dict) -> None:
         await event_queue.put(event)
 
     async def run_game_task() -> None:
-        async with sem:
-            try:
-                session.engine.set_event_callback(emit_event)
-                await session.engine.run_game()
-                session.status = "completed"
-            except asyncio.CancelledError:
-                session.status = "error"
-                raise
-            except Exception:
-                session.status = "error"
-                logger.exception("Error during game execution for game_id=%s", game_id)
-                await event_queue.put(
-                    {
-                        "type": "error",
-                        "message": "An internal error occurred while running the game. Please try starting a new game.",
-                    }
-                )
-            finally:
-                await event_queue.put(None)
-                game_sessions.pop(game_id, None)
+        global active_running_games
+        try:
+            session.engine.set_event_callback(emit_event)
+            await session.engine.run_game()
+            session.status = "completed"
+        except asyncio.CancelledError:
+            session.status = "error"
+            raise
+        except Exception:
+            session.status = "error"
+            logger.exception("Error during game execution for game_id=%s", game_id)
+            await event_queue.put(
+                {
+                    "type": "error",
+                    "message": "An internal error occurred while running the game. Please try starting a new game.",
+                }
+            )
+        finally:
+            active_running_games = max(0, active_running_games - 1)
+            await event_queue.put(None)
+            game_sessions.pop(game_id, None)
+
+    game_task = asyncio.create_task(run_game_task())
 
     async def event_generator():
-        game_task = asyncio.create_task(run_game_task())
         try:
             while True:
                 try:
@@ -512,61 +543,77 @@ async def list_games(limit: int = Query(default=10, ge=1, le=100)):
 
 @app.post("/api/game/{game_id}/poster")
 async def generate_game_poster(game_id: str, request: Request):
-    """Generate a Nano Banana 3 Case File Poster (idempotent + rate-limited + daily budgeted)."""
-    artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
-    if artist is None or not artist.enabled:
-        raise HTTPException(
-            status_code=503,
-            detail="Nano Banana 3 image generation is not configured (set GEMINI_API_KEY or VIBE_PROXY_URL).",
+    """Generate a Nano Banana 3 Case File Poster (serialized, idempotent, rate-limited, daily budgeted)."""
+    lock = _get_poster_lock(game_id)
+    async with lock:
+        record = await asyncio.to_thread(GameHistory.load_game, game_id)
+        if not record:
+            raise HTTPException(status_code=404, detail="Game not found")
+
+        # Idempotency: return existing poster even if image backend is currently disabled
+        art_dir = get_art_dir().resolve()
+        for action in reversed(record["actions"]):
+            if action.get("action_type") == "visual_artifact" and isinstance(action.get("data"), dict):
+                data = action["data"]
+                filename = str(data.get("filename", ""))
+                if data.get("kind") == "case_poster" and SAFE_ART_FILENAME_RE.match(filename):
+                    existing_file = (art_dir / filename).resolve()
+                    if existing_file.is_relative_to(art_dir) and existing_file.is_file():
+                        return data
+
+        game = record["game"]
+        result = game.get("result")
+        if not isinstance(result, dict):
+            raise HTTPException(
+                status_code=409,
+                detail="Case file poster can only be generated after the game finishes.",
+            )
+
+        artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
+        if artist is None or not artist.enabled:
+            raise HTTPException(
+                status_code=503,
+                detail="Nano Banana 3 image generation is not configured (set GEMINI_API_KEY or VIBE_PROXY_URL).",
+            )
+
+        client_ip = get_client_ip(request)
+        usage_guard = _get_usage_guard(request)
+        try:
+            await asyncio.to_thread(
+                usage_guard.try_consume_image,
+                client_ip,
+                max_per_ip_per_hour=MAX_POSTERS_PER_IP_PER_HOUR,
+                max_global_per_day=MAX_IMAGES_PER_DAY,
+                raise_on_limit=True,
+            )
+        except sqlite3.Error as exc:
+            logger.error("Usage database error during poster generation: %s", exc)
+            raise HTTPException(
+                status_code=503,
+                detail="Usage tracking database is temporarily unavailable.",
+            )
+
+        clues = [
+            a["data"]["clue"]
+            for a in record["actions"]
+            if a.get("action_type") == "clue" and isinstance(a.get("data"), dict) and "clue" in a["data"]
+        ]
+        artwork = await artist.generate_case_file_poster(
+            game_id=game_id,
+            word=game["word"],
+            category=game["category"],
+            actual_imposters=result.get("actual_imposters", []),
+            eliminated_players=result.get("eliminated_players", []),
+            clues=clues,
+            winner=result.get("winner"),
         )
+        if artwork is None:
+            raise HTTPException(status_code=502, detail="Failed to generate case file poster.")
 
-    record = await asyncio.to_thread(GameHistory.load_game, game_id)
-    if not record:
-        raise HTTPException(status_code=404, detail="Game not found")
-
-    # Idempotency: return existing poster immediately without spending credits
-    art_dir = get_art_dir().resolve()
-    for action in reversed(record["actions"]):
-        if action.get("action_type") == "visual_artifact" and isinstance(action.get("data"), dict):
-            data = action["data"]
-            filename = str(data.get("filename", ""))
-            if data.get("kind") == "case_poster" and SAFE_ART_FILENAME_RE.match(filename):
-                existing_file = (art_dir / filename).resolve()
-                if existing_file.is_relative_to(art_dir) and existing_file.is_file():
-                    return data
-
-    client_ip = get_client_ip(request)
-    usage_guard = _get_usage_guard(request)
-    usage_guard.try_consume_image(
-        client_ip,
-        max_per_ip_per_hour=MAX_POSTERS_PER_IP_PER_HOUR,
-        max_global_per_day=MAX_IMAGES_PER_DAY,
-        raise_on_limit=True,
-    )
-
-    game = record["game"]
-    result = game.get("result") or {}
-    clues = [
-        a["data"]["clue"]
-        for a in record["actions"]
-        if a.get("action_type") == "clue" and isinstance(a.get("data"), dict) and "clue" in a["data"]
-    ]
-    artwork = await artist.generate_case_file_poster(
-        game_id=game_id,
-        word=game["word"],
-        category=game["category"],
-        actual_imposters=result.get("actual_imposters", []),
-        eliminated_players=result.get("eliminated_players", []),
-        clues=clues,
-        winner=result.get("winner"),
-    )
-    if artwork is None:
-        raise HTTPException(status_code=502, detail="Failed to generate case file poster.")
-
-    payload = artwork.to_event_dict()
-    history = GameHistory(game_id)
-    await asyncio.to_thread(history.save_visual_artifact, payload)
-    return payload
+        payload = artwork.to_event_dict()
+        history = GameHistory(game_id)
+        await asyncio.to_thread(history.save_visual_artifact, payload)
+        return payload
 
 
 @app.get("/api/art/{filename}")

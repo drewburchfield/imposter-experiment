@@ -184,14 +184,16 @@ class UsageGuard:
         hour_ago = now - 3600
         day_ago = now - 86400
 
-        with closing(sqlite3.connect(self.db_path)) as conn:
-            with conn:
+        with closing(sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
                 self._prune_old(conn, now)
                 ip_count = conn.execute(
                     "SELECT COUNT(*) FROM usage_events WHERE event_kind = 'game' AND client_ip = ? AND created_ts >= ?",
                     (client_ip, hour_ago),
                 ).fetchone()[0]
                 if ip_count >= max_per_ip_per_hour:
+                    conn.execute("ROLLBACK")
                     raise HTTPException(
                         status_code=429,
                         detail="Hourly game limit reached for your connection. Watch Recent Games replays or try again shortly.",
@@ -202,6 +204,7 @@ class UsageGuard:
                     (day_ago,),
                 ).fetchone()[0]
                 if global_count >= max_global_per_day:
+                    conn.execute("ROLLBACK")
                     raise HTTPException(
                         status_code=503,
                         detail="Today's live game budget has been reached. You can still replay any game in Recent Games for free.",
@@ -211,6 +214,11 @@ class UsageGuard:
                     "INSERT INTO usage_events (event_kind, client_ip, created_ts) VALUES ('game', ?, ?)",
                     (client_ip, now),
                 )
+                conn.execute("COMMIT")
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     def try_consume_image(
         self,
@@ -229,14 +237,16 @@ class UsageGuard:
         hour_ago = now - 3600
         day_ago = now - 86400
 
-        with closing(sqlite3.connect(self.db_path)) as conn:
-            with conn:
+        with closing(sqlite3.connect(self.db_path, timeout=10.0, isolation_level=None)) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
                 self._prune_old(conn, now)
                 ip_count = conn.execute(
                     "SELECT COUNT(*) FROM usage_events WHERE event_kind = 'image' AND client_ip = ? AND created_ts >= ?",
                     (client_ip, hour_ago),
                 ).fetchone()[0]
                 if ip_count >= max_per_ip_per_hour:
+                    conn.execute("ROLLBACK")
                     if raise_on_limit:
                         raise HTTPException(
                             status_code=429,
@@ -249,6 +259,7 @@ class UsageGuard:
                     (day_ago,),
                 ).fetchone()[0]
                 if global_count >= max_global_per_day:
+                    conn.execute("ROLLBACK")
                     if raise_on_limit:
                         raise HTTPException(
                             status_code=503,
@@ -260,7 +271,12 @@ class UsageGuard:
                     "INSERT INTO usage_events (event_kind, client_ip, created_ts) VALUES ('image', ?, ?)",
                     (client_ip, now),
                 )
+                conn.execute("COMMIT")
                 return True
+            except BaseException:
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
+                raise
 
     def get_remaining_daily_games(self, max_global_per_day: int) -> int:
         day_ago = time.time() - 86400

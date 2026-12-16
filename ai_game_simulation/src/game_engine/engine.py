@@ -479,6 +479,14 @@ class GameEngine:
     @traceable(name="game_run")
     async def run_game(self) -> GameResult:
         """Single unified game loop used by both FastAPI SSE streaming and CLI."""
+        try:
+            return await self._run_game_body()
+        finally:
+            for task in self._art_tasks:
+                if not task.done():
+                    task.cancel()
+
+    async def _run_game_body(self) -> GameResult:
         await self.initialize_game()
 
         for round_num in range(1, self.config.num_rounds + 1):
@@ -1076,6 +1084,18 @@ class GameEngine:
                 was_imposter = bool(
                     eliminated_player and eliminated_player.role == PlayerRole.IMPOSTER
                 )
+
+                if self.history is not None:
+                    try:
+                        self.history.save_elimination(
+                            voting_round=voting_round,
+                            eliminated_player=eliminated,
+                            was_imposter=was_imposter,
+                            vote_counts=dict(vote_counts),
+                            was_tie=len(tied_players) > 1,
+                        )
+                    except Exception as exc:
+                        logger.error("Failed to persist elimination: %s", exc)
 
                 await self._emit(
                     {

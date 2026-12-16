@@ -231,8 +231,13 @@ class AIPlayer:
             all_clues=all_clues,
             discussion_so_far=discussion_so_far,
         )
+        post_game_system = (
+            f"You are {self.display_name} ({self.player_id}) wrapping up a friendly game of Imposter. "
+            f"The game is finished and the secret word and all roles are now revealed to everyone at the table. "
+            f"React naturally in 1-2 conversational sentences."
+        )
         return [
-            {"role": "system", "content": self.get_system_prompt()},
+            {"role": "system", "content": post_game_system},
             {"role": "user", "content": prompt},
         ]
 

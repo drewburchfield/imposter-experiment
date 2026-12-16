@@ -4,7 +4,7 @@
  * Hot Seat pre-vote cross-examination, Nano Banana 3 visuals, and SQLite replay.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BroadcastTable } from './components/BroadcastTable';
 import { TableSetupLobby } from './components/TableSetupLobby';
 import { API_BASE_URL } from './config/api';
@@ -62,6 +62,9 @@ function reconstructEventsFromHistory(record: HistoryRecord): GameEvent[] {
   let maxRound = 0;
   let crossExamStarted = false;
   let votingStarted = false;
+  const roundVoteCounts: Record<number, Record<string, number>> = {};
+  const roundVotesCast: Record<number, number> = {};
+  let eliminatedCount = 0;
 
   for (const action of record.actions) {
     if (action.action_type === 'clue') {
@@ -109,18 +112,39 @@ function reconstructEventsFromHistory(record: HistoryRecord): GameEvent[] {
         votingStarted = true;
         rebuilt.push({ type: 'voting_start' });
       }
+      const votingRound = Number(action.data.voting_round ?? action.round ?? 1);
+      const target = String(action.data.vote ?? '');
+      if (!roundVoteCounts[votingRound]) roundVoteCounts[votingRound] = {};
+      if (target) {
+        roundVoteCounts[votingRound][target] = (roundVoteCounts[votingRound][target] ?? 0) + 1;
+      }
+      roundVotesCast[votingRound] = (roundVotesCast[votingRound] ?? 0) + 1;
       rebuilt.push({
         type: 'vote',
-        voting_round: Number(action.data.voting_round ?? action.round ?? 1),
+        voting_round: votingRound,
         player_id: action.player_id,
         player_model: action.player_model,
-        vote: String(action.data.vote ?? ''),
+        vote: target,
         thinking: String(action.data.thinking ?? ''),
         reasoning: String(action.data.reasoning ?? ''),
         confidence: Number(action.data.confidence ?? 0),
-        votes_so_far: {},
-        total_votes_cast: 0,
-        total_active_players: players.length,
+        votes_so_far: { ...roundVoteCounts[votingRound] },
+        total_votes_cast: roundVotesCast[votingRound],
+        total_active_players: Math.max(1, players.length - eliminatedCount),
+      });
+    } else if (action.action_type === 'elimination') {
+      eliminatedCount += 1;
+      const totalImposters = record.game.result?.actual_imposters.length ?? 1;
+      rebuilt.push({
+        type: 'elimination',
+        voting_round: Number(action.data.voting_round ?? action.round ?? 1),
+        eliminated_player: String(action.data.eliminated_player ?? action.player_id),
+        was_imposter: Boolean(action.data.was_imposter),
+        vote_counts: (action.data.vote_counts as Record<string, number>) ?? {},
+        remaining_imposters: Number(
+          action.data.remaining_imposters ?? Math.max(0, totalImposters - (action.data.was_imposter ? 1 : 0)),
+        ),
+        was_tie: Boolean(action.data.was_tie),
       });
     } else if (action.action_type === 'discussion') {
       rebuilt.push({
@@ -151,6 +175,7 @@ export function App() {
   const [isStarting, setIsStarting] = useState(false);
   const [isGeneratingPoster, setIsGeneratingPoster] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const sessionSeqRef = useRef(0);
 
   const stream = useGameStream(replayEvents ? null : gameId);
   const events = useMemo(
@@ -191,6 +216,7 @@ export function App() {
   }, [refreshSavedGames]);
 
   const handleStartGame = async (config: GameSetupConfig, initialLens: LensMode) => {
+    const seq = ++sessionSeqRef.current;
     setErrorMessage(null);
     setIsStarting(true);
     setReplayEvents(null);
@@ -235,24 +261,31 @@ export function App() {
       }
 
       const data = await response.json();
+      if (seq !== sessionSeqRef.current) return;
       setActiveWord(config.mystery_word ? '' : config.word);
       setActiveCategory(data.category || config.category);
       setGameId(data.game_id);
       stream.setIsPlaying(true);
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Unable to start game.');
+      if (seq === sessionSeqRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : 'Unable to start game.');
+      }
     } finally {
-      setIsStarting(false);
+      if (seq === sessionSeqRef.current) {
+        setIsStarting(false);
+      }
     }
   };
 
   const handleReplayGame = async (id: string) => {
+    const seq = ++sessionSeqRef.current;
     setErrorMessage(null);
     setExtraArtifacts([]);
     try {
       const res = await fetch(`${API_BASE_URL}/api/game/${id}/history`);
       if (!res.ok) throw new Error('Could not load saved game.');
       const record: HistoryRecord = await res.json();
+      if (seq !== sessionSeqRef.current) return;
       setActiveWord(record.game.word);
       setActiveCategory(record.game.category);
       setGameId(null);
@@ -260,16 +293,20 @@ export function App() {
       setReplayEvents(reconstructEventsFromHistory(record));
       setLens('xray');
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Failed to load replay.');
+      if (seq === sessionSeqRef.current) {
+        setErrorMessage(err instanceof Error ? err.message : 'Failed to load replay.');
+      }
     }
   };
 
   const handleNewGame = () => {
+    sessionSeqRef.current += 1;
     setGameId(null);
     setReplayEvents(null);
     setReplayGameId(null);
     setExtraArtifacts([]);
     setErrorMessage(null);
+    setIsGeneratingPoster(false);
     refreshSavedGames();
   };
 
@@ -384,17 +421,39 @@ export function App() {
 
   const handleGeneratePoster = useCallback(async () => {
     if (!activeSessionId || isGeneratingPoster) return;
+    const seq = sessionSeqRef.current;
     setIsGeneratingPoster(true);
+    setErrorMessage(null);
     try {
       const res = await fetch(`${API_BASE_URL}/api/game/${activeSessionId}/poster`, {
         method: 'POST',
       });
+      if (seq !== sessionSeqRef.current) return;
       if (res.ok) {
         const artifact: VisualArtifactEvent = await res.json();
-        setExtraArtifacts((prev) => [...prev, artifact]);
+        if (seq === sessionSeqRef.current) {
+          setExtraArtifacts((prev) => [...prev, artifact]);
+        }
+      } else {
+        let detail = `Could not generate poster (${res.status})`;
+        try {
+          const err = await res.json();
+          if (err?.detail && typeof err.detail === 'string') {
+            detail = err.detail;
+          }
+        } catch {
+          // keep default error detail
+        }
+        setErrorMessage(detail);
+      }
+    } catch {
+      if (seq === sessionSeqRef.current) {
+        setErrorMessage('Could not reach the server to generate the Case File Poster.');
       }
     } finally {
-      setIsGeneratingPoster(false);
+      if (seq === sessionSeqRef.current) {
+        setIsGeneratingPoster(false);
+      }
     }
   }, [activeSessionId, isGeneratingPoster]);
 
@@ -413,6 +472,7 @@ export function App() {
 
   return (
     <BroadcastTable
+      key={activeSessionId ?? 'live'}
       gameId={activeSessionId}
       word={derived.word}
       category={derived.category}

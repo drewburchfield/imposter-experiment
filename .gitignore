@@ -53,6 +53,7 @@ test-results/
 # Build & runtime data artifacts
 ai_game_simulation/frontend/dist/
 ai_game_simulation/data/
+.clawpatch/
 
 # Misc
 *.bak

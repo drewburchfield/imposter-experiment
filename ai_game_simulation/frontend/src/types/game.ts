@@ -142,6 +142,7 @@ export interface EliminationEvent {
   was_imposter: boolean;
   vote_counts: Record<string, number>;
   remaining_imposters: number;
+  was_tie?: boolean;
 }
 
 export interface ValidationErrorEvent {

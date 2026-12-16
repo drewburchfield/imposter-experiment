@@ -65,6 +65,13 @@ def init_database(db_path: Optional[str] = None) -> str:
 
             cursor.execute(
                 """
+                CREATE INDEX IF NOT EXISTS idx_actions_game_id
+                ON actions (game_id, id)
+                """
+            )
+
+            cursor.execute(
+                """
                 CREATE TABLE IF NOT EXISTS analytics (
                     game_id TEXT PRIMARY KEY,
                     deception_rate REAL,
@@ -205,6 +212,43 @@ class GameHistory:
                         player_model,
                         role,
                         "vote",
+                        json.dumps(data),
+                    ),
+                )
+
+    def save_elimination(
+        self,
+        voting_round: int,
+        eliminated_player: str,
+        was_imposter: bool,
+        vote_counts: Dict[str, int],
+        was_tie: bool,
+    ) -> None:
+        """Record a voting-round elimination so replays reconstruct vote outcomes accurately."""
+        data = {
+            "voting_round": voting_round,
+            "eliminated_player": eliminated_player,
+            "was_imposter": was_imposter,
+            "vote_counts": dict(vote_counts),
+            "was_tie": was_tie,
+        }
+        self.add_event("elimination", data, eliminated_player, voting_round)
+
+        with closing(sqlite3.connect(self.db_path)) as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO actions (game_id, round, player_id, player_model, role, action_type, data)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        self.game_id,
+                        voting_round,
+                        eliminated_player,
+                        "table_vote",
+                        "imposter" if was_imposter else "non_imposter",
+                        "elimination",
                         json.dumps(data),
                     ),
                 )
@@ -377,14 +421,18 @@ class GameHistory:
         )
         if game_dict.get("result"):
             try:
-                game_dict["result"] = json.loads(game_dict["result"])
-            except json.JSONDecodeError:
-                pass
+                parsed = json.loads(game_dict["result"])
+                game_dict["result"] = parsed if isinstance(parsed, dict) else None
+            except json.JSONDecodeError as exc:
+                logger.error("Failed to parse game result JSON for game %s: %s", game_id, exc)
+                game_dict["result"] = None
         if game_dict.get("model_config"):
             try:
-                game_dict["model_config"] = json.loads(game_dict["model_config"])
-            except json.JSONDecodeError:
-                pass
+                parsed_cfg = json.loads(game_dict["model_config"])
+                game_dict["model_config"] = parsed_cfg if isinstance(parsed_cfg, dict) else {}
+            except json.JSONDecodeError as exc:
+                logger.error("Failed to parse model_config JSON for game %s: %s", game_id, exc)
+                game_dict["model_config"] = {}
 
         actions = []
         for row in action_rows:
@@ -405,28 +453,42 @@ class GameHistory:
                 )
             )
             try:
-                action_dict["data"] = json.loads(action_dict["data"])
-            except json.JSONDecodeError:
-                pass
+                parsed_data = json.loads(action_dict["data"])
+                action_dict["data"] = parsed_data if isinstance(parsed_data, dict) else {}
+            except json.JSONDecodeError as exc:
+                logger.error("Skipping malformed action JSON (id=%s): %s", action_dict["id"], exc)
+                continue
             actions.append(action_dict)
 
         return {"game": game_dict, "actions": actions}
 
     @staticmethod
-    def list_games(limit: int = 10, db_path: Optional[str] = None) -> List[Dict[str, Any]]:
-        """List recent games ordered by creation timestamp descending."""
+    def list_games(
+        limit: int = 10,
+        db_path: Optional[str] = None,
+        include_unfinished: bool = False,
+    ) -> List[Dict[str, Any]]:
+        """List recent completed games ordered by creation timestamp descending."""
         resolved = get_database_path(db_path)
+        query = (
+            """
+            SELECT id, word, category, num_players, num_imposters, created_at, result
+            FROM games
+            ORDER BY created_at DESC
+            LIMIT ?
+            """
+            if include_unfinished
+            else """
+            SELECT id, word, category, num_players, num_imposters, created_at, result
+            FROM games
+            WHERE result IS NOT NULL
+            ORDER BY created_at DESC
+            LIMIT ?
+            """
+        )
         with closing(sqlite3.connect(resolved)) as conn:
             cursor = conn.cursor()
-            cursor.execute(
-                """
-                SELECT id, word, category, num_players, num_imposters, created_at, result
-                FROM games
-                ORDER BY created_at DESC
-                LIMIT ?
-                """,
-                (limit,),
-            )
+            cursor.execute(query, (limit,))
             rows = cursor.fetchall()
 
         games = []

@@ -27,10 +27,26 @@ import httpx
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_NANO_BANANA_MODEL = os.getenv("NANO_BANANA_MODEL", "gemini-nano-banana-3")
-VIBE_PROXY_IMAGE_MODEL = os.getenv("VIBE_PROXY_IMAGE_MODEL", "gemini-3.1-flash-image")
+DEFAULT_NANO_BANANA_MODEL = "gemini-nano-banana-3"
+DEFAULT_VIBE_PROXY_IMAGE_MODEL = "gemini-3.1-flash-image"
 SAFE_GAME_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}$")
 SAFE_ART_FILENAME_RE = re.compile(r"^[a-zA-Z0-9_-]{1,64}_(round\d+|poster)\.(png|jpg|webp|svg)$")
+
+
+def _is_valid_image_bytes(data: bytes, ext: str) -> bool:
+    """Reject empty or corrupt payloads before persisting artwork to disk."""
+    if not data or len(data) < 16:
+        return False
+    if ext == "png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    if ext == "jpg":
+        return data.startswith(b"\xff\xd8\xff")
+    if ext == "webp":
+        return len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP"
+    if ext == "svg":
+        head = data[:256].lstrip()
+        return head.startswith(b"<svg") or head.startswith(b"<?xml")
+    return True
 
 
 def get_art_dir(art_dir: Optional[str] = None) -> Path:
@@ -78,7 +94,7 @@ class NanoBananaArtist:
         self,
         gemini_api_key: Optional[str] = None,
         vibe_proxy_url: Optional[str] = None,
-        model: str = DEFAULT_NANO_BANANA_MODEL,
+        model: Optional[str] = None,
         art_dir: Optional[str] = None,
         timeout: float = 60.0,
     ):
@@ -88,7 +104,8 @@ class NanoBananaArtist:
             os.getenv("NANO_BANANA_BACKEND", "").lower().strip() == "vibeproxy"
             or (bool(vibe_proxy_url) and not gemini_api_key)
         )
-        self.model = model
+        self.model = model or os.getenv("NANO_BANANA_MODEL", DEFAULT_NANO_BANANA_MODEL)
+        self.vibe_proxy_image_model = os.getenv("VIBE_PROXY_IMAGE_MODEL", DEFAULT_VIBE_PROXY_IMAGE_MODEL)
         self.art_dir = get_art_dir(art_dir)
         self.timeout = timeout
         self._genai_client = None
@@ -111,7 +128,7 @@ class NanoBananaArtist:
             if self._genai_client is None:
                 logger.info(
                     "Nano Banana visual engine using Vibe Proxy (%s at %s)",
-                    VIBE_PROXY_IMAGE_MODEL,
+                    self.vibe_proxy_image_model,
                     self.vibe_proxy_url,
                 )
 
@@ -124,7 +141,7 @@ class NanoBananaArtist:
         if self._genai_client is not None:
             return self.model
         if self._http_client is not None:
-            return VIBE_PROXY_IMAGE_MODEL
+            return self.vibe_proxy_image_model
         return None
 
     @property
@@ -244,6 +261,12 @@ class NanoBananaArtist:
             if self._genai_client is not None:
                 try:
                     result = await self._call_google_genai(prompt)
+                    if result is None and self._http_client is not None:
+                        logger.warning(
+                            "google-genai returned no image data (%s), falling back to Vibe Proxy",
+                            kind,
+                        )
+                        result = await self._call_vibe_proxy(prompt)
                 except Exception as exc:
                     if self._http_client is not None:
                         logger.warning(
@@ -264,6 +287,15 @@ class NanoBananaArtist:
             return None
 
         image_bytes, ext, model_used, backend_used = result
+        if not _is_valid_image_bytes(image_bytes, ext):
+            logger.warning(
+                "Nano Banana returned invalid/empty image payload (%s via %s, %d bytes)",
+                kind,
+                backend_used,
+                len(image_bytes),
+            )
+            return None
+
         latency_ms = int((time.perf_counter() - start) * 1000)
 
         filename = f"{game_id}_{suffix}.{ext}"
@@ -276,7 +308,17 @@ class NanoBananaArtist:
             logger.warning("Refusing to write art outside art_dir: %s", target_path)
             return None
 
-        target_path.write_bytes(image_bytes)
+        tmp_path = target_path.with_suffix(f".{ext}.{os.getpid()}.tmp")
+        try:
+            tmp_path.write_bytes(image_bytes)
+            os.replace(tmp_path, target_path)
+        except OSError as exc:
+            logger.warning("Failed to persist artwork %s: %s", filename, exc)
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return None
         logger.info(
             "🎨 Generated %s (%s via %s) in %dms -> %s (%d bytes)",
             kind,
@@ -326,7 +368,7 @@ class NanoBananaArtist:
         resp = await self._http_client.post(
             f"{self.vibe_proxy_url}/chat/completions",
             json={
-                "model": VIBE_PROXY_IMAGE_MODEL,
+                "model": self.vibe_proxy_image_model,
                 "messages": [{"role": "user", "content": f"Generate an image: {prompt}"}],
             },
         )
@@ -345,7 +387,7 @@ class NanoBananaArtist:
 
         header, b64_payload = url.split(",", 1)
         mime = header[5:].split(";")[0].lower()
-        return base64.b64decode(b64_payload), _mime_to_ext(mime), VIBE_PROXY_IMAGE_MODEL, "vibeproxy"
+        return base64.b64decode(b64_payload), _mime_to_ext(mime), self.vibe_proxy_image_model, "vibeproxy"
 
 
 def _mime_to_ext(mime: str) -> str:

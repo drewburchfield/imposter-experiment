@@ -267,3 +267,44 @@ def test_honeypot_prompt_injection_spoofed_xff_daily_cap_turnstile_and_poster_id
     assert poster_res.status_code == 200
     calls_after = len([c for c in artist.calls if c[0] == "case_poster"])
     assert calls_after == calls_before
+
+    # 7. Cached poster stays available even if image backend is later disabled
+    saved_artist = api_main.app.state.artist
+    api_main.app.state.artist = None
+    try:
+        cached_res = test_client.post(f"/api/game/{gid}/poster", headers={"CF-Connecting-IP": "7.7.7.7"})
+        assert cached_res.status_code == 200
+    finally:
+        api_main.app.state.artist = saved_artist
+
+
+def test_unfinished_game_poster_rejected_and_unconfigured_llm_preserves_budget(test_client, monkeypatch):
+    # Unfinished game saved in SQLite returns 409 on poster request
+    from src.game_engine.history import GameHistory
+
+    unfinished = GameHistory("unfinished-game-1")
+    unfinished.save_game_start({"word": "piano", "category": "music", "num_players": 4, "num_imposters": 1}, [])
+    poster_res = test_client.post("/api/game/unfinished-game-1/poster")
+    assert poster_res.status_code == 409
+
+    # Unfinished game should not appear in default recent games list
+    listed = test_client.get("/api/games/list?limit=20").json()["games"]
+    assert all(g["id"] != "unfinished-game-1" for g in listed)
+
+    # Unconfigured LLM backend returns 503 without consuming daily budget
+    before = test_client.get("/api/status").json()["daily_games_remaining"]
+    saved_client = api_main.app.state.openrouter_client
+    api_main.app.state.openrouter_client = None
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("VIBE_PROXY_URL", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    try:
+        res = test_client.post(
+            "/api/game/create",
+            json={"word": "piano", "category": "music", "num_players": 4, "num_imposters": 1, "num_rounds": 1},
+        )
+        assert res.status_code == 503
+        after = test_client.get("/api/status").json()["daily_games_remaining"]
+        assert after == before
+    finally:
+        api_main.app.state.openrouter_client = saved_client
