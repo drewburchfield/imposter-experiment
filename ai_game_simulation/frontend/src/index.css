@@ -1,33 +1,25 @@
-/* Matte Studio Editorial Design System */
+/* Broadcast Studio Design System */
 
 :root {
   --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
   --font-body: 'Inter', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
 
-  /* Warm obsidian / matte charcoal surfaces (no blue-slate radial glows) */
-  --bg-canvas: #0b0c0e;
-  --bg-surface: #121317;
-  --bg-elevated: #181a20;
-  --bg-hover: #1e2028;
+  --bg-canvas: #0d0f15;
+  --bg-surface: #141822;
+  --bg-elevated: #1a202d;
 
-  /* Crisp ink hierarchy */
-  --text-primary: #f2f0ec;
-  --text-secondary: #9c9ea6;
-  --text-muted: #666973;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --text-muted: #64748b;
 
-  /* Restrained broadcast accents */
-  --cta-bg: #f2efe9;
-  --cta-hover: #ffffff;
-  --cta-ink: #0b0c0e;
+  --accent-teal: #2dd4bf;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+  --accent-sky: #38bdf8;
 
-  --accent-brass: #d49a47;
-  --accent-crimson: #d8515e;
-  --accent-sage: #52a684;
-
-  /* Solid hairlines (no translucent neon glow borders) */
-  --border-subtle: #202229;
-  --border-strong: #30333d;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
 
   font-family: var(--font-body);
   line-height: 1.5;
@@ -49,7 +41,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  background-color: var(--bg-canvas);
+  background: radial-gradient(ellipse at 35% 12%, #181c28 0%, #0d0f15 62%, #090b10 100%);
   color: var(--text-primary);
 }
 
@@ -59,7 +51,7 @@ body {
 }
 
 a {
-  color: var(--text-primary);
+  color: var(--accent-teal);
   text-decoration: none;
 }
 
@@ -75,6 +67,6 @@ button {
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid var(--accent-brass);
+  outline: 2px solid var(--accent-teal);
   outline-offset: 2px;
 }
