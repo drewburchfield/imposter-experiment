@@ -5,7 +5,7 @@ All AI players return JSON matching these schemas.
 
 from enum import Enum
 from typing import Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class PlayerRole(str, Enum):
@@ -17,10 +17,15 @@ class PlayerRole(str, Enum):
 class ClueResponse(BaseModel):
     """
     Response schema for clue generation.
-    AI must provide strategic thinking + actual clue.
+    Uses 'commentary' on the wire for in-character spectator notes while
+    preserving the internal `.thinking` attribute across engine and storage.
     """
+    model_config = ConfigDict(populate_by_name=True)
+
     thinking: str = Field(
-        description="Inner monologue - strategic reasoning about what clue to give and why",
+        alias="commentary",
+        validation_alias=AliasChoices("commentary", "thinking"),
+        description="In-character table-side commentary for spectators explaining your clue choice",
         min_length=10,
         max_length=4000,
     )
@@ -45,8 +50,12 @@ class SingleVoteResponse(BaseModel):
     Response schema for sequential voting rounds.
     Each player votes for ONE player to eliminate per round.
     """
+    model_config = ConfigDict(populate_by_name=True)
+
     thinking: str = Field(
-        description="Analysis and reasoning for who to vote out this round",
+        alias="commentary",
+        validation_alias=AliasChoices("commentary", "thinking"),
+        description="In-character spectator aside explaining how you picked your vote target",
         min_length=20,
         max_length=4000,
     )
@@ -71,8 +80,12 @@ class CrossExamQuestionResponse(BaseModel):
     """
     Response schema for the Hot Seat challenger asking one direct question to a suspect.
     """
+    model_config = ConfigDict(populate_by_name=True)
+
     thinking: str = Field(
-        description="Private reasoning about what to probe and what answer would expose the suspect",
+        alias="commentary",
+        validation_alias=AliasChoices("commentary", "thinking"),
+        description="Short in-character note to spectators about what you hope to learn from this question",
         min_length=10,
         max_length=2000,
     )
@@ -87,8 +100,12 @@ class CrossExamDefenseResponse(BaseModel):
     """
     Response schema for the Hot Seat suspect defending or deflecting a direct question.
     """
+    model_config = ConfigDict(populate_by_name=True)
+
     thinking: str = Field(
-        description="Private reasoning about how to sound convincing, defend clues, or deflect heat",
+        alias="commentary",
+        validation_alias=AliasChoices("commentary", "thinking"),
+        description="Short in-character note to spectators about how you are handling the hot seat",
         min_length=10,
         max_length=2000,
     )

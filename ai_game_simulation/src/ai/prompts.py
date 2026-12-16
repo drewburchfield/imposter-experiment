@@ -48,7 +48,7 @@ AVOID:
 SPOTTING IMPOSTERS:
 Pay attention to other players' clues. Does someone's clue feel generic, like it could fit lots of words? Does it not quite click with "{word}"? Trust your gut.
 
-You respond in JSON with your thinking visible."""
+Spectators watch the game unfold with your short in-character table commentary on screen. Respond in JSON."""
 
 
 IMPOSTER_SYSTEM_PROMPT = """You are {display_name} ({player_id}), playing a social deduction game called "The Imposter Mystery."
@@ -83,7 +83,7 @@ BLEND IN:
 - If a clue seems off to you, note it in your thinking. Staying quiet looks suspicious.
 - Even if you're unsure, pick a guess and commit. Confidence keeps you alive.
 
-You respond in JSON with your deduction process and word hypothesis visible."""
+Spectators watch the game unfold with your short in-character table commentary and word guess on screen. Respond in JSON."""
 
 
 # ============================================
@@ -131,7 +131,7 @@ Give a unique one-word clue that's true about "{word}" but doesn't narrow things
 
 Respond with JSON:
 {{
-  "thinking": "Your natural inner monologue - who seems suspicious and why, what clue you're going with, how you landed on it, and what you're noticing about the board (keep it casual, 200 words max)",
+  "commentary": "Short in-character aside for spectators: who seems suspicious, what clue you chose, and why (casual game-table voice, 200 words max)",
   "clue": "one-word",
   "confidence": 85
 }}"""
@@ -155,7 +155,7 @@ Anyone else seem like they might be faking it too? Note it.
 
 Respond with JSON:
 {{
-  "thinking": "Your inner monologue - what you think the word is and why, how each clue fits your theory, any suspicions about other players (keep it natural, 200 words max)",
+  "commentary": "Short in-character aside for spectators: what you guess the word might be, how the clues fit, and any suspicions (casual game-table voice, 200 words max)",
   "clue": "one-word",
   "word_hypothesis": "your-best-guess",
   "confidence": 70
@@ -208,7 +208,7 @@ Ask {target_name} ONE sharp, conversational 1-2 sentence question about their cl
 
 Respond with JSON:
 {{
-  "thinking": "Your private strategy for this question (80 words max)",
+  "commentary": "Short in-character aside for spectators about what you hope this question reveals (80 words max)",
   "question": "Your direct 1-2 sentence question to {target_name}"
 }}"""
 
@@ -253,7 +253,7 @@ Reply in 1-2 punchy, human sentences as if talking across a game table.
 
 Respond with JSON:
 {{
-  "thinking": "Your private strategy for answering (80 words max)",
+  "commentary": "Short in-character aside for spectators about how you are defending yourself (80 words max)",
   "reply": "Your 1-2 sentence answer spoken to the table",
   "word_hypothesis": null
 }}"""
@@ -358,7 +358,7 @@ Consider:
 
 Respond with JSON:
 {{
-  "thinking": "Your reasoning for this vote (100 words max)",
+  "commentary": "Short in-character aside for spectators explaining your vote (100 words max)",
   "vote": "Player_X",
   "reasoning": "One sentence explaining your vote",
   "confidence": 75
