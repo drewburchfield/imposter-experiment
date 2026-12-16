@@ -40,7 +40,7 @@ interface TableSetupLobbyProps {
   onReplayGame: (gameId: string) => void;
 }
 
-const DEFAULT_MODEL_KEYS = ['gemini-3', 'gpt4o-mini', 'haiku', 'qwen-coder', 'gemini-2.5'];
+const DEFAULT_MODEL_KEYS = ['gemini-3', 'gpt4o-mini', 'haiku', 'grok', 'sonnet', 'qwen-coder'];
 
 export function TableSetupLobby({
   serverStatus,
@@ -51,6 +51,7 @@ export function TableSetupLobby({
   onReplayGame,
 }: TableSetupLobbyProps) {
   const [customizeOpen, setCustomizeOpen] = useState(false);
+  const [detectiveSeats, setDetectiveSeats] = useState<5 | 6 | 8>(6);
   const [word, setWord] = useState('piano');
   const [category, setCategory] = useState('music');
   const [mysteryWord, setMysteryWord] = useState(false);
@@ -77,7 +78,6 @@ export function TableSetupLobby({
   const turnstileSiteKey = serverStatus?.turnstile_site_key ?? null;
   const dailyBudgetExhausted = serverStatus?.daily_games_remaining === 0;
 
-  // Load Cloudflare Turnstile only when TURNSTILE_SITE_KEY is active on the server
   useEffect(() => {
     if (!turnstileSiteKey) return;
     let cancelled = false;
@@ -146,22 +146,45 @@ export function TableSetupLobby({
     }
   };
 
+  const startDetectiveRound = () => {
+    const imposters = detectiveSeats >= 8 ? 2 : 1;
+    submitGame(
+      {
+        word: '',
+        category: '',
+        mystery_word: true,
+        num_players: detectiveSeats,
+        num_imposters: imposters,
+        num_rounds: 2,
+        voting_rounds: imposters,
+        model_strategy: 'mixed',
+        enable_system1: true,
+        enable_cross_exam: true,
+        enable_discussion: true,
+        enable_visuals: true,
+      },
+      'play',
+    );
+  };
+
   const launchPreset = (preset: TablePreset) => {
-    const config: GameSetupConfig = {
-      word: preset.word,
-      category: preset.category,
-      mystery_word: preset.mysteryWord,
-      num_players: preset.numPlayers,
-      num_imposters: preset.numImposters,
-      num_rounds: preset.numRounds,
-      voting_rounds: preset.numImposters,
-      model_strategy: preset.modelStrategy,
-      enable_system1: true,
-      enable_cross_exam: true,
-      enable_discussion: true,
-      enable_visuals: true,
-    };
-    submitGame(config, preset.defaultLens);
+    submitGame(
+      {
+        word: preset.word,
+        category: preset.category,
+        mystery_word: preset.mysteryWord,
+        num_players: preset.numPlayers,
+        num_imposters: preset.numImposters,
+        num_rounds: preset.numRounds,
+        voting_rounds: preset.numImposters,
+        model_strategy: preset.modelStrategy,
+        enable_system1: true,
+        enable_cross_exam: true,
+        enable_discussion: true,
+        enable_visuals: true,
+      },
+      preset.defaultLens,
+    );
   };
 
   const loadPresetIntoCustomizer = (preset: TablePreset) => {
@@ -209,26 +232,28 @@ export function TableSetupLobby({
     );
   };
 
+  const spectatePresets = TABLE_PRESETS.filter((p) => p.id !== 'detective');
+
   return (
     <div className="lobby-shell">
       <nav className="lobby-nav">
         <div className="lobby-brand">
-          <span className="lobby-dot" />
+          <span className="lobby-mark" aria-hidden="true" />
           <span className="lobby-title">The Imposter Experiment</span>
         </div>
         <div className="lobby-nav-right">
           {serverStatus?.system1_enabled && (
-            <span className="lobby-pill ready" title="Google Gemini Decisions API (System 1)">
-              Instant Read · Ready
+            <span className="lobby-status-text">
+              Instant Read <strong>on</strong>
             </span>
           )}
           {serverStatus?.visuals_enabled && (
-            <span className="lobby-pill art" title="Nano Banana 3 image generation">
-              Imposter Sketch · Ready
+            <span className="lobby-status-text">
+              Imposter Sketch <strong>on</strong>
             </span>
           )}
           <a href="/simulator" className="lobby-sim-link">
-            Probability Lab →
+            Probability Lab
           </a>
         </div>
       </nav>
@@ -237,17 +262,18 @@ export function TableSetupLobby({
         <section className="lobby-hero">
           <h1>Can AI players spot who is faking it?</h1>
           <p>
-            Everyone at the table gets the same secret word except the imposter. Play detective
-            yourself with spoilers off, flip on X-Ray to read their thoughts, or peek Under the
-            Hood to compare slow reasoning models against an instant zero-token read.
+            Everyone at the table shares one secret word except the imposter. Play blind as a
+            detective, switch on X-Ray to read each player’s thoughts, or inspect Under the Hood
+            to compare slow reasoning models against an instant zero-token read.
           </p>
         </section>
 
         {errorMessage && <div className="lobby-error">{errorMessage}</div>}
 
         {dailyBudgetExhausted && (
-          <div className="lobby-error" style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.1)', color: '#fde68a' }}>
-            Today’s live game budget is full. You can still open and replay any finished game under Recent Games below for free.
+          <div className="lobby-error">
+            Today’s live game budget is full. Open any finished game under Recent Games below to
+            replay it for free.
           </div>
         )}
 
@@ -277,90 +303,159 @@ export function TableSetupLobby({
         </div>
 
         {turnstileSiteKey && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
             <div ref={turnstileContainerRef} />
             {!turnstileToken && (
-              <span style={{ fontSize: 12, color: '#94a3b8' }}>
-                Complete the quick verification check above to start a live AI game.
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Complete the quick check above to start a live AI game.
               </span>
             )}
           </div>
         )}
 
-        {/* Four One-Click Table Presets */}
-        <section className="lobby-presets" aria-label="Game presets">
-          {TABLE_PRESETS.map((preset) => (
-            <div
-              key={preset.id}
-              className={`lobby-preset-card ${preset.id === 'detective' ? 'featured' : ''}`}
-            >
-              <div>
-                <span className="lobby-preset-badge">{preset.badge}</span>
-                <h2 className="lobby-preset-name">{preset.name}</h2>
-                <p className="lobby-preset-desc">{preset.tagline}</p>
-              </div>
-              <div className="lobby-preset-actions">
-                <button
-                  type="button"
-                  disabled={!canStartLiveGame}
-                  className={`lobby-btn-primary ${preset.id === 'detective' ? 'amber' : ''}`}
-                  onClick={() => launchPreset(preset)}
-                >
-                  {isStarting ? 'Starting...' : 'Start Game →'}
-                </button>
-                <button
-                  type="button"
-                  className="lobby-btn-ghost"
-                  onClick={() => loadPresetIntoCustomizer(preset)}
-                >
-                  Edit
-                </button>
-              </div>
-            </div>
-          ))}
-        </section>
-
-        {/* Customize Table Panel */}
-        <section className="lobby-panel">
-          <div className="lobby-panel-header">
+        {/* Asymmetric Primary Play + Secondary Mode List */}
+        <section className="lobby-split">
+          <div className="lobby-featured">
             <div>
-              <h2 className="lobby-panel-title">Customize Table</h2>
-              <p className="lobby-panel-sub">
-                Pick a secret word, scale the table from 4 to 12 seats, and tune individual players.
+              <div className="lobby-eyebrow">Play Along · Secret word hidden</div>
+              <h2>Play Detective</h2>
+              <p>
+                The server picks a random word you never see. Watch the table trade clues, listen
+                to the Hot Seat grilling, and lock in your suspect before the reveal to see if you
+                beat Instant Read and the AI table.
               </p>
             </div>
-            <button
-              type="button"
-              className="lobby-btn-ghost"
-              onClick={() => setCustomizeOpen((prev) => !prev)}
-            >
-              {customizeOpen ? 'Hide Options' : 'Open Customizer'}
-            </button>
+
+            <div className="lobby-steps-row">
+              <div>
+                <div className="lobby-step-num">01</div>
+                <div className="lobby-step-lbl">Two rounds of clues</div>
+              </div>
+              <div>
+                <div className="lobby-step-num">02</div>
+                <div className="lobby-step-lbl">Hot Seat questioning</div>
+              </div>
+              <div>
+                <div className="lobby-step-num">03</div>
+                <div className="lobby-step-lbl">Your pick vs AI</div>
+              </div>
+            </div>
+
+            <div className="lobby-featured-footer">
+              <div className="lobby-size-toggle" role="group" aria-label="Detective table size">
+                {([5, 6, 8] as const).map((seats) => (
+                  <button
+                    key={seats}
+                    type="button"
+                    className={`lobby-size-btn ${detectiveSeats === seats ? 'active' : ''}`}
+                    onClick={() => setDetectiveSeats(seats)}
+                  >
+                    {seats} seats
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                disabled={!canStartLiveGame}
+                className="lobby-btn-primary"
+                onClick={startDetectiveRound}
+              >
+                {isStarting ? 'Dealing seats...' : 'Start Blind Round'}
+              </button>
+            </div>
           </div>
 
-          {customizeOpen && (
+          <div className="lobby-modes">
+            <div className="lobby-modes-header">
+              <span>Watch & Inspect Modes</span>
+              <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)' }}>
+                Spoilers visible
+              </span>
+            </div>
+
+            {spectatePresets.map((preset) => (
+              <div key={preset.id} className="lobby-mode-row">
+                <div>
+                  <div className="lobby-mode-name">{preset.name}</div>
+                  <div className="lobby-mode-meta">{preset.tagline}</div>
+                </div>
+                <div className="lobby-mode-actions">
+                  <button
+                    type="button"
+                    className="lobby-btn-ghost"
+                    onClick={() => loadPresetIntoCustomizer(preset)}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!canStartLiveGame}
+                    className="lobby-mode-play"
+                    onClick={() => launchPreset(preset)}
+                  >
+                    Start
+                  </button>
+                </div>
+              </div>
+            ))}
+
+            <div className="lobby-mode-row" style={{ background: 'rgba(255, 255, 255, 0.015)' }}>
+              <div>
+                <div className="lobby-mode-name">Custom Table</div>
+                <div className="lobby-mode-meta">
+                  Choose any secret word, 4–12 seats, models, and skill habits.
+                </div>
+              </div>
+              <button
+                type="button"
+                className="lobby-btn-ghost"
+                onClick={() => setCustomizeOpen((prev) => !prev)}
+              >
+                {customizeOpen ? 'Close' : 'Customize'}
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Customize Table Drawer */}
+        {customizeOpen && (
+          <section className="lobby-panel">
+            <div className="lobby-panel-header">
+              <div>
+                <h2 className="lobby-panel-title">Customize Table</h2>
+                <p className="lobby-panel-sub">
+                  Skill spread activates as seat count rises; override any seat below.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="lobby-btn-ghost"
+                onClick={() => setCustomizeOpen(false)}
+              >
+                Hide
+              </button>
+            </div>
+
             <div className="lobby-custom-body">
               <div className="lobby-field-group">
                 <div>
                   <div className="lobby-label">
                     <span>Secret Word & Category</span>
-                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: '#fde68a' }}>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', color: 'var(--accent-brass)' }}>
                       <input
                         type="checkbox"
                         checked={mysteryWord}
                         onChange={(e) => setMysteryWord(e.target.checked)}
-                        style={{ accentColor: '#f59e0b' }}
+                        style={{ accentColor: '#d49a47' }}
                       />
-                      Surprise Me (Hide word)
+                      Surprise Me (hide word)
                     </label>
                   </div>
                   {mysteryWord ? (
-                    <div className="lobby-tier-box" style={{ borderColor: 'rgba(245, 158, 11, 0.35)', background: 'rgba(245, 158, 11, 0.08)' }}>
-                      <div className="lobby-tier-title" style={{ color: '#fde68a' }}>
-                        Blind Detective Mode Active
-                      </div>
+                    <div className="lobby-tier-box" style={{ borderLeftColor: 'var(--accent-brass)' }}>
+                      <div className="lobby-tier-title">Blind Detective Mode</div>
                       <div className="lobby-tier-desc">
-                        The server picks a random word and starts in Play Along so you can guess alongside the table.
+                        The server picks a random word and starts in Play Along so you can guess.
                       </div>
                     </div>
                   ) : (
@@ -400,8 +495,8 @@ export function TableSetupLobby({
 
                 <div>
                   <div className="lobby-label">
-                    <span>Table Size (Skill Mix Scales Up With Seats)</span>
-                    <strong style={{ color: '#fde68a' }}>{numPlayers} Players</strong>
+                    <span>Table Size</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>{numPlayers} Players</strong>
                   </div>
                   <input
                     type="range"
@@ -414,7 +509,7 @@ export function TableSetupLobby({
                       setNumImposters((prev) => Math.min(prev, Math.max(1, nextCount - 2)));
                       setSeatArchetypes({});
                     }}
-                    style={{ width: '100%', accentColor: '#f59e0b' }}
+                    style={{ width: '100%', accentColor: '#d49a47' }}
                   />
                   <div className="lobby-tier-box" style={{ marginTop: 8 }}>
                     <div className="lobby-tier-title">{distribution.tierLabel}</div>
@@ -459,14 +554,14 @@ export function TableSetupLobby({
 
                 <div>
                   <div className="lobby-label">
-                    <span>Starting View</span>
+                    <span>Starting Lens</span>
                   </div>
                   <div className="lobby-word-chips" style={{ marginTop: 0 }}>
                     {(
                       [
-                        { id: 'play', label: 'Play Along (No Spoilers)' },
-                        { id: 'xray', label: 'X-Ray (Thoughts & Roles)' },
-                        { id: 'hood', label: 'Under the Hood (Tech View)' },
+                        { id: 'play', label: 'Play Along' },
+                        { id: 'xray', label: 'X-Ray' },
+                        { id: 'hood', label: 'Under the Hood' },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -504,7 +599,7 @@ export function TableSetupLobby({
                       checked={enableVisuals}
                       onChange={(e) => setEnableVisuals(e.target.checked)}
                     />
-                    Imposter Sketch (Art)
+                    Imposter Sketch
                   </label>
                   <label className="lobby-toggle">
                     <input
@@ -520,18 +615,17 @@ export function TableSetupLobby({
                   type="button"
                   disabled={!canStartLiveGame}
                   className="lobby-btn-primary"
-                  style={{ padding: '12px 16px', fontSize: 14 }}
+                  style={{ padding: '11px 16px' }}
                   onClick={handleStartCustom}
                 >
-                  {isStarting ? 'Dealing Seats...' : `Start Custom ${numPlayers}-Player Game →`}
+                  {isStarting ? 'Dealing seats...' : `Start ${numPlayers}-Player Game`}
                 </button>
               </div>
 
-              {/* Per-Seat Model & Archetype Lineup */}
               <div>
                 <div className="lobby-label">
-                  <span>Table Lineup (Per-Seat Overrides)</span>
-                  <span style={{ color: '#94a3b8', fontWeight: 400 }}>Auto-scaled by table size</span>
+                  <span>Seat Lineup</span>
+                  <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>Optional per-seat overrides</span>
                 </div>
                 <div className="lobby-seats-grid">
                   {distribution.archetypes.map((defaultArch, idx) => {
@@ -542,7 +636,7 @@ export function TableSetupLobby({
                         <span className="lobby-seat-avatar" style={{ background: seat.accent }}>
                           {seat.initials}
                         </span>
-                        <strong style={{ color: '#f8fafc' }}>{seat.name}</strong>
+                        <strong style={{ color: 'var(--text-primary)' }}>{seat.name}</strong>
                         <select
                           className="lobby-select"
                           style={{ padding: '5px 8px', fontSize: 12 }}
@@ -581,8 +675,8 @@ export function TableSetupLobby({
                 </div>
               </div>
             </div>
-          )}
-        </section>
+          </section>
+        )}
 
         {/* Recent Persisted Games */}
         {savedGames.length > 0 && (
@@ -590,37 +684,41 @@ export function TableSetupLobby({
             <div className="lobby-panel-header">
               <div>
                 <h2 className="lobby-panel-title">Recent Games</h2>
-                <p className="lobby-panel-sub">Replay any completed game with full thoughts, Hot Seat, and Instant Read.</p>
+                <p className="lobby-panel-sub">Replay any completed game with full thoughts and Instant Read.</p>
               </div>
             </div>
-            <div className="lobby-history-list">
+            <div className="lobby-history-rows">
               {savedGames.slice(0, 6).map((game) => {
                 const winner = game.result?.winner;
                 return (
                   <button
                     key={game.id}
                     type="button"
-                    className="lobby-history-card"
+                    className="lobby-history-row"
                     onClick={() => onReplayGame(game.id)}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontFamily: 'var(--font-display)', fontSize: 15, color: '#f8fafc' }}>
-                        {game.word}
-                      </strong>
-                      <span
-                        style={{
-                          fontFamily: 'var(--font-mono)',
-                          fontSize: 10.5,
-                          color: winner === 'civilians' ? '#5eead4' : '#fda4af',
-                        }}
-                      >
-                        {winner === 'civilians' ? 'Table Won' : winner === 'imposters' ? 'Imposter Won' : 'Replay'}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: 12, color: '#94a3b8' }}>
-                      {game.category} · {game.num_players} players · {game.num_imposters} imposter
-                      {game.num_imposters > 1 ? 's' : ''}
-                    </div>
+                    <strong style={{ fontFamily: 'var(--font-display)', fontSize: 14.5, color: 'var(--text-primary)' }}>
+                      {game.word}
+                    </strong>
+                    <span className="lobby-hide-sm" style={{ color: 'var(--text-secondary)' }}>
+                      {game.category}
+                    </span>
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      {game.num_players} seats · {game.num_imposters} imposter{game.num_imposters > 1 ? 's' : ''}
+                    </span>
+                    <span
+                      className="lobby-hide-sm"
+                      style={{
+                        fontFamily: 'var(--font-mono)',
+                        fontSize: 11.5,
+                        color: winner === 'civilians' ? 'var(--accent-sage)' : 'var(--accent-crimson)',
+                      }}
+                    >
+                      {winner === 'civilians' ? 'Table won' : winner === 'imposters' ? 'Imposter won' : 'Saved'}
+                    </span>
+                    <span style={{ textAlign: 'right', fontSize: 12, color: 'var(--text-secondary)' }}>
+                      Replay
+                    </span>
                   </button>
                 );
               })}

@@ -223,8 +223,8 @@ export function BroadcastTable({
     <div className="bt-shell">
       <header className="bt-topbar">
         <div className="bt-brand">
-          <span className="bt-logo-dot" />
-          <span className="bt-title">Imposter Experiment</span>
+          <span className="bt-logo-mark" aria-hidden="true" />
+          <span className="bt-title">The Imposter Experiment</span>
           <span className={`bt-word-pill ${!revealSpoilers ? 'masked' : ''}`}>
             {revealSpoilers ? (
               <>
@@ -510,10 +510,10 @@ export function BroadcastTable({
               const ringColor = !revealSpoilers
                 ? info.accent
                 : suspicionPct >= 60
-                  ? '#f43f5e'
+                  ? '#d8515e'
                   : suspicionPct >= 25
-                    ? '#f59e0b'
-                    : '#2dd4bf';
+                    ? '#d49a47'
+                    : '#52a684';
 
               const posStyle = getSeatPositionStyle(idx, players.length);
 
@@ -537,7 +537,10 @@ export function BroadcastTable({
                       className="bt-avatar"
                       style={{
                         background: info.accent,
-                        boxShadow: revealSpoilers && latestS1 ? `0 0 0 3px ${ringColor}` : 'none',
+                        boxShadow:
+                          revealSpoilers && latestS1
+                            ? `0 0 0 2px #121317, 0 0 0 3.5px ${ringColor}`
+                            : 'none',
                       }}
                     >
                       {info.initials}
@@ -658,7 +661,7 @@ export function BroadcastTable({
                 )}
                 {isComplete && (
                   <button type="button" className="bt-primary-cta" onClick={onNewGame}>
-                    Start New Game →
+                    Start New Game
                   </button>
                 )}
               </div>
@@ -696,17 +699,19 @@ export function BroadcastTable({
             {railTab === 'notes' && (
               <>
                 {selectedDisplay && selectedPlayer && (
-                  <div className="bt-card">
-                    <div className="bt-card-title">
-                      <span>Selected Player</span>
-                      <span>{ARCHETYPE_META[selectedDisplay.archetype].label}</span>
+                  <div className="bt-section">
+                    <div className="bt-section-head">
+                      <span className="bt-section-meta">Selected seat</span>
+                      <span className="bt-section-meta">
+                        {ARCHETYPE_META[selectedDisplay.archetype].label}
+                      </span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <strong style={{ fontSize: 18, fontFamily: 'var(--font-display)' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline' }}>
+                      <strong style={{ fontSize: 18, fontFamily: 'var(--font-display)', fontWeight: 600 }}>
                         {selectedDisplay.name}
                       </strong>
                       {showTech && (
-                        <span style={{ fontSize: 11, color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+                        <span className="bt-section-meta">
                           {formatModelLabel(selectedPlayer.model, modelCatalog)}
                         </span>
                       )}
@@ -731,14 +736,16 @@ export function BroadcastTable({
                 ) : (
                   <>
                     {selectedClues.map((c, idx) => (
-                      <div key={`clue-thought-${idx}`} className="bt-card">
-                        <div className="bt-card-title">
-                          <span>Round {c.round} Thought · “{c.clue}”</span>
-                          <span>{c.confidence}% sure</span>
+                      <div key={`clue-thought-${idx}`} className="bt-section">
+                        <div className="bt-section-head">
+                          <span className="bt-section-title">
+                            Round {c.round} · “{c.clue}”
+                          </span>
+                          <span className="bt-section-meta">{c.confidence}% conf</span>
                         </div>
                         <p className="bt-quote">{c.thinking}</p>
                         {c.word_hypothesis && (
-                          <div style={{ marginTop: 8, fontSize: 12, color: '#fde68a' }}>
+                          <div style={{ marginTop: 8, fontSize: 12, color: '#d49a47' }}>
                             Best guess so far: <strong>{c.word_hypothesis}</strong>
                           </div>
                         )}
@@ -746,10 +753,10 @@ export function BroadcastTable({
                     ))}
 
                     {selectedCrossExams.map((ex) => (
-                      <div key={`xexam-note-${ex.exchange_index}`} className="bt-card">
-                        <div className="bt-card-title">
-                          <span>Hot Seat Exchange #{ex.exchange_index}</span>
-                          <span>
+                      <div key={`xexam-note-${ex.exchange_index}`} className="bt-section">
+                        <div className="bt-section-head">
+                          <span className="bt-section-title">Hot Seat #{ex.exchange_index}</span>
+                          <span className="bt-section-meta">
                             {ex.target_id === activeSelectedId ? 'Defending' : 'Questioning'}
                           </span>
                         </div>
@@ -762,24 +769,26 @@ export function BroadcastTable({
                     ))}
 
                     {selectedVotes.map((v, idx) => (
-                      <div key={`vote-thought-${idx}`} className="bt-card">
-                        <div className="bt-card-title">
-                          <span>AI Vote → {displayOf(v.vote).name}</span>
-                          <span>{v.confidence}% sure</span>
+                      <div key={`vote-thought-${idx}`} className="bt-section">
+                        <div className="bt-section-head">
+                          <span className="bt-section-title">
+                            Vote: {displayOf(v.vote).name}
+                          </span>
+                          <span className="bt-section-meta">{v.confidence}% conf</span>
                         </div>
                         <p className="bt-quote">{v.thinking}</p>
                       </div>
                     ))}
 
                     {discussions.length > 0 && (
-                      <div className="bt-card">
-                        <div className="bt-card-title">
-                          <span>Post-Game Table Talk</span>
+                      <div className="bt-section">
+                        <div className="bt-section-head">
+                          <span className="bt-section-title">Post-Game Table Talk</span>
                         </div>
                         {discussions.map((d, idx) => (
-                          <div key={idx} style={{ marginBottom: 10, fontSize: 12.5, lineHeight: 1.45 }}>
-                            <strong style={{ color: '#f8fafc' }}>{displayOf(d.player_id).name}</strong>{' '}
-                            <span style={{ color: '#94a3b8', fontSize: 11 }}>({d.tone})</span>: {d.message}
+                          <div key={idx} style={{ marginBottom: 10, fontSize: 12.5, lineHeight: 1.5, color: '#c8cad1' }}>
+                            <strong style={{ color: 'var(--text-primary)' }}>{displayOf(d.player_id).name}</strong>{' '}
+                            <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>({d.tone})</span>: {d.message}
                           </div>
                         ))}
                       </div>
@@ -799,10 +808,12 @@ export function BroadcastTable({
                   </div>
                 ) : (
                   <>
-                    <div className="bt-card">
-                      <div className="bt-card-title">
-                        <span>Instant Read {showTech ? '· gemini-decision-1' : '· Gut Check'}</span>
-                        <span style={{ color: '#5eead4' }}>
+                    <div className="bt-section">
+                      <div className="bt-section-head">
+                        <span className="bt-section-title">
+                          Instant Read {showTech ? '· gemini-decision-1' : ''}
+                        </span>
+                        <span className="bt-section-meta" style={{ color: 'var(--accent-sage)' }}>
                           {latestS1
                             ? showTech
                               ? `${latestS1.latency_ms}ms · ${latestS1.output_tokens} tok`
@@ -818,46 +829,43 @@ export function BroadcastTable({
                               const pct = Math.round(prob * 100);
                               return (
                                 <div key={pid} className="bt-radar-row">
-                                  <span style={{ fontWeight: 600 }}>{displayOf(pid).name}</span>
+                                  <span style={{ fontWeight: 500 }}>{displayOf(pid).name}</span>
                                   <div className="bt-radar-track">
                                     <div
                                       className="bt-radar-fill"
                                       style={{
                                         width: `${pct}%`,
                                         background:
-                                          pct >= 60 ? '#f43f5e' : pct >= 25 ? '#f59e0b' : '#2dd4bf',
+                                          pct >= 60 ? '#d8515e' : pct >= 25 ? '#d49a47' : '#52a684',
                                       }}
                                     />
                                   </div>
-                                  <span
-                                    style={{
-                                      fontFamily: 'var(--font-mono)',
-                                      textAlign: 'right',
-                                    }}
-                                  >
+                                  <span className="bt-section-meta" style={{ textAlign: 'right' }}>
                                     {pct}%
                                   </span>
                                 </div>
                               );
                             })}
-                          <div style={{ fontSize: 12, color: '#cbd5e1', marginTop: 8 }}>
-                            Latest clue quality: <strong>{latestS1.clue_quality_label}</strong> (
-                            {latestS1.clue_quality_score.toFixed(1)}/{latestS1.clue_quality_max}) · Clue
-                            leak risk: <strong>{Math.round(latestS1.giveaway_probability * 100)}%</strong>
+                          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 10 }}>
+                            Clue quality: <strong style={{ color: 'var(--text-primary)' }}>{latestS1.clue_quality_label}</strong> (
+                            {latestS1.clue_quality_score.toFixed(1)}/{latestS1.clue_quality_max}) · Leak
+                            risk: <strong style={{ color: 'var(--text-primary)' }}>{Math.round(latestS1.giveaway_probability * 100)}%</strong>
                           </div>
                         </>
                       ) : (
-                        <p className="bt-quote" style={{ color: '#94a3b8' }}>
+                        <p className="bt-quote" style={{ color: 'var(--text-secondary)' }}>
                           Instant Read updates after every clue with zero reasoning tokens.
                         </p>
                       )}
                     </div>
 
                     {s1Summary && (
-                      <div className="bt-card">
-                        <div className="bt-card-title">
-                          <span>{showTech ? 'System 1 vs System 2' : 'Gut Read vs Overthinking'}</span>
-                          <span>{showTech ? s1Summary.model : 'Speed'}</span>
+                      <div className="bt-section">
+                        <div className="bt-section-head">
+                          <span className="bt-section-title">
+                            {showTech ? 'System 1 vs System 2' : 'Gut Read vs Overthinking'}
+                          </span>
+                          <span className="bt-section-meta">{showTech ? s1Summary.model : 'Speed'}</span>
                         </div>
                         <div className="bt-metrics-grid">
                           <div className="bt-metric">
@@ -873,7 +881,7 @@ export function BroadcastTable({
                             </div>
                           </div>
                           <div className="bt-metric">
-                            <div className="bt-metric-val" style={{ color: '#fbbf24' }}>
+                            <div className="bt-metric-val" style={{ color: 'var(--accent-brass)' }}>
                               {s1Summary.speedup_factor ? `${s1Summary.speedup_factor}×` : '—'}
                             </div>
                             <div className="bt-metric-lbl">
@@ -887,14 +895,14 @@ export function BroadcastTable({
                     )}
 
                     {visualArtifacts.map((art) => (
-                      <div key={art.filename} className="bt-card">
-                        <div className="bt-card-title">
-                          <span>
+                      <div key={art.filename} className="bt-section">
+                        <div className="bt-section-head">
+                          <span className="bt-section-title">
                             {art.kind === 'case_poster'
                               ? 'Case File Poster'
                               : `What the Imposter Pictures · R${art.round ?? 1}`}
                           </span>
-                          <span>{showTech ? art.model : 'Clues Only'}</span>
+                          <span className="bt-section-meta">{showTech ? art.model : 'Clues only'}</span>
                         </div>
                         <img
                           src={`${API_BASE_URL}${art.image_url}`}
@@ -920,9 +928,9 @@ export function BroadcastTable({
                       setRailTab('notes');
                     }}
                   >
-                    <strong style={{ color: '#5eead4' }}>R{c.round}</strong>{' '}
-                    <strong>{displayOf(c.player_id).name}</strong> said{' '}
-                    <strong style={{ color: '#fde68a' }}>“{c.clue}”</strong>
+                    <span className="bt-section-meta" style={{ marginRight: 6 }}>R{c.round}</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>{displayOf(c.player_id).name}</strong> said{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>“{c.clue}”</strong>
                   </button>
                 ))}
 
@@ -936,7 +944,9 @@ export function BroadcastTable({
                       setRailTab('notes');
                     }}
                   >
-                    <strong style={{ color: '#fbbf24' }}>Hot Seat #{ex.exchange_index}:</strong>{' '}
+                    <span style={{ color: 'var(--accent-brass)', fontWeight: 600, marginRight: 6 }}>
+                      Hot Seat #{ex.exchange_index}
+                    </span>
                     {ex.challenger_name} asked {ex.target_name}: “{ex.reply}”
                   </button>
                 ))}
@@ -951,16 +961,18 @@ export function BroadcastTable({
                       setRailTab('notes');
                     }}
                   >
-                    <strong style={{ color: '#fb7185' }}>Vote:</strong>{' '}
-                    <strong>{displayOf(v.player_id).name}</strong> →{' '}
-                    <strong>{displayOf(v.vote).name}</strong>: {v.reasoning}
+                    <span style={{ color: 'var(--accent-crimson)', fontWeight: 600, marginRight: 6 }}>Vote</span>
+                    <strong style={{ color: 'var(--text-primary)' }}>{displayOf(v.player_id).name}</strong> →{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>{displayOf(v.vote).name}</strong>: {v.reasoning}
                   </button>
                 ))}
 
                 {clues.length === 0 && (
-                  <p className="bt-quote" style={{ color: '#94a3b8' }}>
-                    Clues, Hot Seat exchanges, and votes will appear here as the game unfolds.
-                  </p>
+                  <div className="bt-section">
+                    <p className="bt-quote" style={{ color: 'var(--text-secondary)' }}>
+                      Clues, Hot Seat exchanges, and votes will appear here as the game unfolds.
+                    </p>
+                  </div>
                 )}
               </>
             )}

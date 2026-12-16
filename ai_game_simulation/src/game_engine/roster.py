@@ -11,18 +11,18 @@ import random
 from typing import Dict, List, Tuple
 
 ROSTER_PLAYERS: List[Dict[str, str]] = [
-    {"name": "Maya", "initials": "MY", "accent": "#38bdf8"},
-    {"name": "Devon", "initials": "DV", "accent": "#a78bfa"},
-    {"name": "Sora", "initials": "SR", "accent": "#34d399"},
-    {"name": "Marcus", "initials": "MC", "accent": "#fb7185"},
-    {"name": "Priya", "initials": "PR", "accent": "#fbbf24"},
-    {"name": "Leo", "initials": "LO", "accent": "#60a5fa"},
-    {"name": "Nadia", "initials": "ND", "accent": "#f472b6"},
-    {"name": "Tariq", "initials": "TQ", "accent": "#2dd4bf"},
-    {"name": "Hannah", "initials": "HN", "accent": "#c084fc"},
-    {"name": "Cole", "initials": "CL", "accent": "#f97316"},
-    {"name": "Elena", "initials": "EL", "accent": "#22d3ee"},
-    {"name": "Sam", "initials": "SM", "accent": "#a3e635"},
+    {"name": "Maya", "initials": "MY", "accent": "#6d9dc5"},
+    {"name": "Devon", "initials": "DV", "accent": "#9683b8"},
+    {"name": "Sora", "initials": "SR", "accent": "#5fa88a"},
+    {"name": "Marcus", "initials": "MC", "accent": "#cf6a72"},
+    {"name": "Priya", "initials": "PR", "accent": "#cca05a"},
+    {"name": "Leo", "initials": "LO", "accent": "#7b93c9"},
+    {"name": "Nadia", "initials": "ND", "accent": "#c47b99"},
+    {"name": "Tariq", "initials": "TQ", "accent": "#5da6a6"},
+    {"name": "Hannah", "initials": "HN", "accent": "#a884bd"},
+    {"name": "Cole", "initials": "CL", "accent": "#c98259"},
+    {"name": "Elena", "initials": "EL", "accent": "#6fa7b8"},
+    {"name": "Sam", "initials": "SM", "accent": "#8ca868"},
 ]
 
 ARCHETYPES: Dict[str, Dict[str, str]] = {
