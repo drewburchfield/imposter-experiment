@@ -45,28 +45,6 @@
   flex-wrap: wrap;
 }
 
-.lobby-pill {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  padding: 4px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  background: rgba(255, 255, 255, 0.03);
-  color: var(--text-secondary);
-}
-
-.lobby-pill.ready {
-  border-color: rgba(45, 212, 191, 0.35);
-  color: #5eead4;
-  background: rgba(45, 212, 191, 0.08);
-}
-
-.lobby-pill.art {
-  border-color: rgba(245, 158, 11, 0.35);
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.08);
-}
-
 .lobby-sim-link {
   font-size: 12.5px;
   font-weight: 600;

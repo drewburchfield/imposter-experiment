@@ -217,16 +217,6 @@ export function TableSetupLobby({
           <span className="lobby-title">The Imposter Experiment</span>
         </div>
         <div className="lobby-nav-right">
-          {serverStatus?.system1_enabled && (
-            <span className="lobby-pill ready" title="Google Gemini Decisions API (System 1)">
-              Instant Read · Ready
-            </span>
-          )}
-          {serverStatus?.visuals_enabled && (
-            <span className="lobby-pill art" title="Nano Banana 3 image generation">
-              Imposter Sketch · Ready
-            </span>
-          )}
           <a href="/simulator" className="lobby-sim-link">
             Probability Lab →
           </a>
