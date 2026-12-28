@@ -716,6 +716,8 @@ if frontend_dist.exists():
             raise HTTPException(status_code=503, detail="Application cannot be loaded.")
         return FileResponse(index_file, media_type="text/html")
 else:
+    frontend_public = (Path(__file__).parent.parent.parent / "frontend" / "public").resolve()
+
     @app.get("/")
     async def root():
         """Development mode placeholder when frontend dist is not built."""
@@ -726,3 +728,11 @@ else:
             "mode": "development",
             "note": "Frontend not built. Run 'npm run build' in frontend/ directory.",
         }
+
+    @app.get("/simulator")
+    async def serve_simulator_dev():
+        """Serve standalone probability simulator directly from frontend/public in dev/CI."""
+        simulator_file = frontend_public / "simulator.html"
+        if not simulator_file.is_file():
+            raise HTTPException(status_code=404, detail="Simulator not found")
+        return FileResponse(simulator_file, media_type="text/html")
