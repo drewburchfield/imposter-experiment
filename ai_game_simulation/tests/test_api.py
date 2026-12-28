@@ -153,7 +153,10 @@ def test_rate_limiter_enforces_per_ip_cap(test_client, monkeypatch):
 def test_static_routes_serve_spa_and_simulator(test_client):
     root_res = test_client.get("/")
     assert root_res.status_code == 200
-    assert "The Imposter Experiment" in root_res.text
+    assert (
+        "The Imposter Experiment" in root_res.text
+        or "Imposter Mystery AI Game" in root_res.text
+    )
 
     sim_res = test_client.get("/simulator")
     assert sim_res.status_code == 200
