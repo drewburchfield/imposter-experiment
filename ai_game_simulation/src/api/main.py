@@ -17,7 +17,7 @@ from typing import Dict, List, Literal, Optional
 import uuid
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -36,8 +36,10 @@ from ..game_engine.history import GameHistory, init_database
 from ..game_engine.roster import ARCHETYPES, ROSTER_PLAYERS, VALID_ARCHETYPES, pick_mystery_word
 from .security import (
     UsageGuard,
+    attach_visitor_cookie,
     check_honeypot,
     get_client_ip,
+    get_or_create_visitor_id,
     get_turnstile_site_key,
     validate_safe_label,
     verify_turnstile_token,
@@ -54,10 +56,14 @@ logger = logging.getLogger(__name__)
 
 # Security & resource limits (configurable via environment)
 MAX_CONCURRENT_GAMES = int(os.getenv("MAX_CONCURRENT_GAMES", "5"))
-MAX_GAMES_PER_IP_PER_HOUR = int(os.getenv("MAX_GAMES_PER_IP_PER_HOUR", "12"))
+MAX_GAMES_PER_IP_PER_HOUR = int(os.getenv("MAX_GAMES_PER_IP_PER_HOUR", "10"))
+MAX_GAMES_PER_PERSON_PER_DAY = int(os.getenv("MAX_GAMES_PER_PERSON_PER_DAY", "10"))
 MAX_GAMES_PER_DAY = int(os.getenv("MAX_GAMES_PER_DAY", "60"))
 MAX_IMAGES_PER_DAY = int(os.getenv("MAX_IMAGES_PER_DAY", "150"))
 MAX_POSTERS_PER_IP_PER_HOUR = int(os.getenv("MAX_POSTERS_PER_IP_PER_HOUR", "10"))
+MAX_LIFETIME_USD = float(os.getenv("MAX_LIFETIME_USD", "0"))
+ESTIMATED_GAME_USD = float(os.getenv("ESTIMATED_GAME_USD", "0.02"))
+ESTIMATED_IMAGE_USD = float(os.getenv("ESTIMATED_IMAGE_USD", "0.01"))
 SESSION_TTL_SECONDS = int(os.getenv("SESSION_TTL_SECONDS", "900"))
 
 
@@ -273,20 +279,32 @@ async def health_check():
 
 
 @app.get("/api/status")
-async def api_status(request: Request):
+async def api_status(request: Request, response: Response):
     """API status, LLM provider, System 1, and Nano Banana 3 availability."""
+    visitor_id, is_new_visitor = get_or_create_visitor_id(request)
+    if is_new_visitor:
+        attach_visitor_cookie(response, visitor_id, request)
+
     llm_client: Optional[OpenRouterSDKClient] = getattr(request.app.state, "openrouter_client", None)
     decisions_client: Optional[GeminiDecisionsClient] = getattr(
         request.app.state, "decisions_client", None
     )
     artist: Optional[NanoBananaArtist] = getattr(request.app.state, "artist", None)
+    usage_guard = _get_usage_guard(request)
     try:
         remaining_daily = await asyncio.to_thread(
-            _get_usage_guard(request).get_remaining_daily_games, MAX_GAMES_PER_DAY
+            usage_guard.get_remaining_daily_games,
+            MAX_GAMES_PER_DAY,
+            max_lifetime_usd=MAX_LIFETIME_USD,
+            estimated_game_usd=ESTIMATED_GAME_USD,
+        )
+        lifetime_remaining = await asyncio.to_thread(
+            usage_guard.get_lifetime_remaining_usd, MAX_LIFETIME_USD
         )
     except sqlite3.Error as exc:
-        logger.warning("Failed to read remaining daily games: %s", exc)
+        logger.warning("Failed to read remaining game budget: %s", exc)
         remaining_daily = MAX_GAMES_PER_DAY
+        lifetime_remaining = None
     return {
         "app": "Imposter Mystery AI Game",
         "version": "3.1.0",
@@ -305,14 +323,20 @@ async def api_status(request: Request):
         },
         "turnstile_site_key": get_turnstile_site_key(),
         "daily_games_remaining": remaining_daily,
+        "per_person_daily_limit": MAX_GAMES_PER_PERSON_PER_DAY,
+        "lifetime_budget_remaining_usd": lifetime_remaining,
     }
 
 
 @app.post("/api/game/create", response_model=GameSession)
-async def create_game(payload: CreateGameRequest, request: Request):
+async def create_game(payload: CreateGameRequest, request: Request, response: Response):
     """Create a new game instance and return its SSE stream URL."""
     _evict_expired_sessions()
     client_ip = get_client_ip(request)
+    visitor_id, is_new_visitor = get_or_create_visitor_id(request)
+    if is_new_visitor:
+        attach_visitor_cookie(response, visitor_id, request)
+
     check_honeypot(payload.website_url, client_ip)
     await verify_turnstile_token(payload.turnstile_token, client_ip)
 
@@ -334,8 +358,12 @@ async def create_game(payload: CreateGameRequest, request: Request):
         await asyncio.to_thread(
             usage_guard.check_and_record_game,
             client_ip,
+            visitor_id=visitor_id,
             max_per_ip_per_hour=MAX_GAMES_PER_IP_PER_HOUR,
+            max_per_person_per_day=MAX_GAMES_PER_PERSON_PER_DAY,
             max_global_per_day=MAX_GAMES_PER_DAY,
+            max_lifetime_usd=MAX_LIFETIME_USD,
+            estimated_game_usd=ESTIMATED_GAME_USD,
         )
     except sqlite3.Error as exc:
         logger.error("Usage database error during game creation: %s", exc)
@@ -382,8 +410,11 @@ async def create_game(payload: CreateGameRequest, request: Request):
             game_id=game_id,
             image_budget_check=lambda: usage_guard.try_consume_image(
                 client_ip,
+                visitor_id=visitor_id,
                 max_per_ip_per_hour=max(MAX_POSTERS_PER_IP_PER_HOUR, 12),
                 max_global_per_day=MAX_IMAGES_PER_DAY,
+                max_lifetime_usd=MAX_LIFETIME_USD,
+                estimated_image_usd=ESTIMATED_IMAGE_USD,
                 raise_on_limit=False,
             ),
         )
@@ -577,13 +608,17 @@ async def generate_game_poster(game_id: str, request: Request):
             )
 
         client_ip = get_client_ip(request)
+        visitor_id, _ = get_or_create_visitor_id(request)
         usage_guard = _get_usage_guard(request)
         try:
             await asyncio.to_thread(
                 usage_guard.try_consume_image,
                 client_ip,
+                visitor_id=visitor_id,
                 max_per_ip_per_hour=MAX_POSTERS_PER_IP_PER_HOUR,
                 max_global_per_day=MAX_IMAGES_PER_DAY,
+                max_lifetime_usd=MAX_LIFETIME_USD,
+                estimated_image_usd=ESTIMATED_IMAGE_USD,
                 raise_on_limit=True,
             )
         except sqlite3.Error as exc:

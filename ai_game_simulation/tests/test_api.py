@@ -308,3 +308,46 @@ def test_unfinished_game_poster_rejected_and_unconfigured_llm_preserves_budget(t
         assert after == before
     finally:
         api_main.app.state.openrouter_client = saved_client
+
+
+def test_per_person_daily_cap_across_ip_change_lifetime_cap_and_economy_models(test_client, monkeypatch):
+    monkeypatch.setenv("TRUST_PROXY_HEADERS", "true")
+    monkeypatch.setenv("ECONOMY_MODELS_ONLY", "true")
+    monkeypatch.setattr(api_main, "MAX_GAMES_PER_PERSON_PER_DAY", 2)
+    monkeypatch.setattr(api_main, "MAX_GAMES_PER_IP_PER_HOUR", 10)
+    monkeypatch.setattr(api_main, "MAX_GAMES_PER_DAY", 50)
+    monkeypatch.setattr(api_main, "MAX_LIFETIME_USD", 0.07)
+    monkeypatch.setattr(api_main, "ESTIMATED_GAME_USD", 0.02)
+
+    # Economy-only mode excludes expensive flagship models from /api/status and blocks them in POST
+    status = test_client.get("/api/status")
+    assert status.status_code == 200
+    assert "gpt-astra" not in status.json()["available_models"]
+    assert "haiku" in status.json()["available_models"]
+    assert status.json()["per_person_daily_limit"] == 2
+    assert status.json()["lifetime_budget_remaining_usd"] == 0.07
+
+    req = {"word": "piano", "category": "music", "num_players": 4, "num_imposters": 1, "num_rounds": 1}
+    blocked_model = test_client.post(
+        "/api/game/create",
+        json={**req, "seat_overrides": [{"model": "gpt-astra"}]},
+        headers={"CF-Connecting-IP": "10.0.0.1"},
+    )
+    assert blocked_model.status_code == 422
+
+    # Per-person 2/day cap tracks sticky visitor cookie even when client IP changes
+    r1 = test_client.post("/api/game/create", json=req, headers={"CF-Connecting-IP": "10.0.0.1"})
+    assert r1.status_code == 200
+    r2 = test_client.post("/api/game/create", json=req, headers={"CF-Connecting-IP": "10.0.0.2"})
+    assert r2.status_code == 200
+    r3 = test_client.post("/api/game/create", json=req, headers={"CF-Connecting-IP": "10.0.0.3"})
+    assert r3.status_code == 429
+
+    # Lifetime USD cap blocks even a brand-new person once $0.07 is exhausted ($0.06 used, +$0.02 > $0.07)
+    test_client.cookies.clear()
+    r4 = test_client.post("/api/game/create", json=req, headers={"CF-Connecting-IP": "10.0.0.99"})
+    assert r4.status_code == 200
+    test_client.cookies.clear()
+    r5 = test_client.post("/api/game/create", json=req, headers={"CF-Connecting-IP": "10.0.0.100"})
+    assert r5.status_code == 503
+    assert test_client.get("/api/status").json()["daily_games_remaining"] == 0

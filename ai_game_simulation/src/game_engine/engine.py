@@ -49,15 +49,15 @@ ACTION_MAX_TOKENS: Dict[str, int] = {
     "discussion": 1000,
 }
 
-# Default model distribution across diverse frontier labs
+# Default low-cost, diverse model mix across 7 AI labs (~$0.01-$0.02 per 6-player game)
 DEFAULT_MODEL_DISTRIBUTION = {
-    "gemini-3": 2,      # Google (Gemini 3.8 Flash / Gemini 3 Flash)
-    "gpt4o-mini": 2,    # OpenAI (GPT-6 Luna / GPT-4.1 Mini)
-    "haiku": 2,         # Anthropic (Claude Haiku 5.5 / Haiku 4.5)
-    "grok": 1,          # xAI (Grok 4.7 / Grok 4.1 Fast)
-    "sonnet": 1,        # Anthropic (Claude Sonnet 5.5 / Sonnet 4.5)
-    "qwen-coder": 1,    # Open weights (GLM-5.2 / Qwen3 Coder)
-    "gpt-astra": 1,     # OpenAI creative flagship (GPT-6.3 Astra / GPT-5)
+    "haiku": 2,         # Anthropic (Claude Haiku 5.5)
+    "gemini-2.0": 2,    # Google (Gemini 3.5 Flash Lite)
+    "gpt4o-mini": 2,    # OpenAI (GPT-5.6 Luna)
+    "deepseek": 2,      # DeepSeek (DeepSeek V4.1 Flash)
+    "qwen-coder": 1,    # Qwen (Qwen 3.8 Flash)
+    "mistral-7b": 1,    # Mistral (Mistral Small 3.2)
+    "grok-fast": 1,     # xAI (Grok 4.20)
 }
 
 try:

@@ -317,9 +317,9 @@ AVAILABLE_MODELS = {
         "provider": "Google",
     },
     "gpt4o-mini": {
-        "id": "openai/gpt-5-mini",
-        "name": "GPT-5 Mini",
-        "latency_ms": 2100,
+        "id": "openai/gpt-5.6-luna",
+        "name": "GPT-5.6 Luna",
+        "latency_ms": 1900,
         "creativity": 96,
         "provider": "OpenAI",
     },
@@ -352,10 +352,10 @@ AVAILABLE_MODELS = {
         "provider": "Anthropic",
     },
     "qwen-coder": {
-        "id": "qwen/qwen3-coder",
-        "name": "Qwen3 Coder",
-        "latency_ms": 4180,
-        "creativity": 100,
+        "id": "qwen/qwen3.8-flash",
+        "name": "Qwen 3.8 Flash",
+        "latency_ms": 2200,
+        "creativity": 96,
         "provider": "Qwen",
     },
     "qwen-32b": {
@@ -409,20 +409,44 @@ AVAILABLE_MODELS = {
     },
 }
 
+# Low-cost frontier models across 7+ providers (~$0.01-$0.02 per full 6-player game)
+ECONOMY_MODEL_KEYS = frozenset(
+    {
+        "haiku",       # Anthropic Claude Haiku 5.5 ($0.10/$0.50 per 1M)
+        "gemini-2.0",  # Google Gemini 3.5 Flash Lite ($0.30/$2.50 per 1M)
+        "gemini-3",    # Google Gemini 3.8 Flash ($0.825/$4.125 per 1M)
+        "gpt4o-mini",  # OpenAI GPT-5.6 Luna ($0.20/$1.20 per 1M)
+        "deepseek",    # DeepSeek V4.1 Flash ($0.05/$0.24 per 1M)
+        "qwen-coder",  # Qwen 3.8 Flash ($0.15/$0.47 per 1M)
+        "mistral-7b",  # Mistral Small 3.2 ($0.075/$0.20 per 1M)
+        "grok-fast",   # xAI Grok 4.20 ($1.25/$2.50 per 1M)
+        "phi-4",       # Microsoft Phi-4 ($0.07/$0.14 per 1M)
+    }
+)
+
 MODEL_FALLBACK_CHAIN = [
-    "gemini-3",
     "haiku",
     "gpt4o-mini",
-    "grok-fast",
-    "sonnet",
+    "gemini-2.0",
+    "deepseek",
+    "qwen-coder",
+    "mistral-7b",
 ]
+
+
+def is_economy_models_only() -> bool:
+    """When enabled (public deploy), block high-cost flagship models from customizer overrides."""
+    return os.getenv("ECONOMY_MODELS_ONLY", "false").lower() in ("1", "true", "yes")
 
 
 def get_available_models_for_provider(provider: Optional[str]) -> Dict[str, Dict[str, str]]:
     """Return available model metadata with accurate live display names and IDs for the active provider."""
     is_vibe = (provider or "").lower() == "vibeproxy"
+    economy_only = is_economy_models_only()
     catalog: Dict[str, Dict[str, str]] = {}
     for key, info in AVAILABLE_MODELS.items():
+        if economy_only and key not in ECONOMY_MODEL_KEYS:
+            continue
         if is_vibe:
             name, prov = VIBE_PROXY_DISPLAY_NAMES.get(key, (info["name"], info["provider"]))
             resolved_id = VIBE_PROXY_MODEL_MAP.get(key, info["id"])
@@ -434,8 +458,12 @@ def get_available_models_for_provider(provider: Optional[str]) -> Dict[str, Dict
 
 
 def is_valid_model_key(model_key: str) -> bool:
-    """Return True if model_key is an allowed model in AVAILABLE_MODELS."""
-    return model_key in AVAILABLE_MODELS
+    """Return True if model_key is an allowed model under current deployment policy."""
+    if model_key not in AVAILABLE_MODELS:
+        return False
+    if is_economy_models_only() and model_key not in ECONOMY_MODEL_KEYS:
+        return False
+    return True
 
 
 def get_model_key(model_or_id: str) -> str:
