@@ -1,0 +1,3 @@
+# Pin core correctness lint rules so local ruff and GitHub Actions stay identical across ruff versions.
+[lint]
+select = ["E4", "E7", "E9", "F"]

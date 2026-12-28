@@ -160,6 +160,11 @@ class OpenRouterSDKClient:
         async with self.semaphore:
             model = model or self.resolve_model_id(self.default_model)
             logger.info("📤 LLM Call (%s): %s", self.provider, model)
+            provider_kwargs: Dict[str, Any] = (
+                {"extra_body": {"reasoning": {"effort": "low"}}}
+                if self.provider == "openrouter"
+                else {}
+            )
 
             last_error: Optional[Exception] = None
             for attempt in range(max_retries):
@@ -172,6 +177,7 @@ class OpenRouterSDKClient:
                                 temperature=temperature,
                                 max_tokens=max_tokens,
                                 response_format=response_format,
+                                **provider_kwargs,
                             )
                             if not completion.choices:
                                 raise ValueError(f"Empty choices returned by model {model}")
@@ -194,6 +200,7 @@ class OpenRouterSDKClient:
                                 messages=messages,
                                 temperature=temperature,
                                 max_tokens=max_tokens,
+                                **provider_kwargs,
                             )
                             if not raw_completion.choices:
                                 raise ValueError(f"Empty choices returned by model {model}")
@@ -205,6 +212,7 @@ class OpenRouterSDKClient:
                         messages=messages,
                         temperature=temperature,
                         max_tokens=max_tokens,
+                        **provider_kwargs,
                     )
                     if not completion.choices:
                         raise ValueError(f"Empty choices returned by model {model}")
