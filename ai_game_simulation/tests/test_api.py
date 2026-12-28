@@ -116,16 +116,21 @@ def test_stream_game_end_to_end_persists_and_evicts_session(test_client):
     # Re-streaming completed/evicted game returns 404 (cannot re-run on same state)
     assert test_client.get(payload["stream_url"]).status_code == 404
 
-    # Persisted game is readable from /history and /list
+    # Persisted game is readable from /history and /list by the owning session
     hist_res = test_client.get(f"/api/game/{game_id}/history")
     assert hist_res.status_code == 200
     hist = hist_res.json()
     assert hist["game"]["id"] == game_id
     assert hist["game"]["result"]["system1_summary"]["total_output_tokens"] == 0
-
-    list_res = test_client.get("/api/games/list?limit=5")
+    list_res = test_client.get("/api/games/list?limit=10")
     assert list_res.status_code == 200
     assert any(g["id"] == game_id for g in list_res.json()["games"])
+
+    # Session isolation: a different visitor cannot list, read, or poster another user's game
+    test_client.cookies.clear()
+    assert test_client.get("/api/games/list?limit=10").json()["games"] == []
+    assert test_client.get(f"/api/game/{game_id}/history").status_code == 404
+    assert test_client.post(f"/api/game/{game_id}/poster").status_code == 404
 
 
 def test_duplicate_stream_rejected_while_running(test_client):
@@ -282,15 +287,18 @@ def test_honeypot_prompt_injection_spoofed_xff_daily_cap_turnstile_and_poster_id
 
 
 def test_unfinished_game_poster_rejected_and_unconfigured_llm_preserves_budget(test_client, monkeypatch):
-    # Unfinished game saved in SQLite returns 409 on poster request
+    # Unfinished game saved in SQLite returns 409 on poster request for its own session
     from src.game_engine.history import GameHistory
 
-    unfinished = GameHistory("unfinished-game-1")
+    status_res = test_client.get("/api/status")
+    vid = status_res.cookies.get("imposter_vid")
+    assert vid
+    unfinished = GameHistory("unfinished-game-1", visitor_id=vid)
     unfinished.save_game_start({"word": "piano", "category": "music", "num_players": 4, "num_imposters": 1}, [])
     poster_res = test_client.post("/api/game/unfinished-game-1/poster")
     assert poster_res.status_code == 409
 
-    # Unfinished game should not appear in default recent games list
+    # Unfinished game should not appear in session games list
     listed = test_client.get("/api/games/list?limit=20").json()["games"]
     assert all(g["id"] != "unfinished-game-1" for g in listed)
 

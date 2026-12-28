@@ -242,7 +242,7 @@ export function TableSetupLobby({
 
         {dailyBudgetExhausted && (
           <div className="lobby-error" style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.1)', color: '#fde68a' }}>
-            Today’s live game budget is full. You can still open and replay any finished game under Recent Games below for free.
+            Today’s live game budget is full. Any completed games from your session below remain free to replay.
           </div>
         )}
 
@@ -579,13 +579,13 @@ export function TableSetupLobby({
           )}
         </section>
 
-        {/* Recent Persisted Games */}
+        {/* Session-Scoped Completed Games */}
         {savedGames.length > 0 && (
           <section className="lobby-panel">
             <div className="lobby-panel-header">
               <div>
-                <h2 className="lobby-panel-title">Recent Games</h2>
-                <p className="lobby-panel-sub">Replay any completed game with full thoughts, Hot Seat, and Instant Read.</p>
+                <h2 className="lobby-panel-title">Your Session Games</h2>
+                <p className="lobby-panel-sub">Replay completed games from this browser session with full thoughts, Hot Seat, and Instant Read.</p>
               </div>
             </div>
             <div className="lobby-history-list">

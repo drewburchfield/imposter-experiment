@@ -39,6 +39,7 @@ from .security import (
     attach_visitor_cookie,
     check_honeypot,
     get_client_ip,
+    get_existing_visitor_id,
     get_or_create_visitor_id,
     get_turnstile_site_key,
     validate_safe_label,
@@ -73,6 +74,7 @@ class ManagedGameSession:
     game_id: str
     engine: GameEngine
     history: GameHistory
+    visitor_id: Optional[str] = None
     status: Literal["created", "running", "completed", "error"] = "created"
     created_at: float = field(default_factory=time.monotonic)
 
@@ -147,11 +149,19 @@ async def lifespan(app: FastAPI):
         await app.state.artist.aclose()
 
 
+_disable_api_docs = os.getenv("DISABLE_API_DOCS", "").lower() in ("1", "true", "yes") or (
+    os.getenv("TRUST_PROXY_HEADERS", "false").lower() in ("1", "true", "yes")
+    and os.getenv("DISABLE_API_DOCS", "").lower() != "false"
+)
+
 app = FastAPI(
     title="Imposter Mystery - AI Game API",
     description="Observable AI imposter game with System 2 players, System 1 Gemini Decisions radar, and Nano Banana 3 visuals",
     version="3.1.0",
     lifespan=lifespan,
+    docs_url=None if _disable_api_docs else "/docs",
+    redoc_url=None if _disable_api_docs else "/redoc",
+    openapi_url=None if _disable_api_docs else "/openapi.json",
 )
 
 # CORS: never combine wildcard origins with allow_credentials=True
@@ -400,7 +410,7 @@ async def create_game(payload: CreateGameRequest, request: Request, response: Re
             ),
         )
 
-        history = GameHistory(game_id)
+        history = GameHistory(game_id, visitor_id=visitor_id)
         engine = GameEngine(
             config=config,
             openrouter_client=openrouter_client,
@@ -423,6 +433,7 @@ async def create_game(payload: CreateGameRequest, request: Request, response: Re
             game_id=game_id,
             engine=engine,
             history=history,
+            visitor_id=visitor_id,
         )
 
         return GameSession(
@@ -450,13 +461,17 @@ async def create_game(payload: CreateGameRequest, request: Request, response: Re
 
 
 @app.get("/api/game/{game_id}/stream")
-async def stream_game(game_id: str):
+async def stream_game(game_id: str, request: Request):
     """Server-Sent Events stream of game progression driven by GameEngine.run_game()."""
     global active_running_games
     _evict_expired_sessions()
 
     session = game_sessions.get(game_id)
     if session is None:
+        raise HTTPException(status_code=404, detail="Game not found")
+
+    caller_visitor = get_existing_visitor_id(request)
+    if session.visitor_id and caller_visitor != session.visitor_id:
         raise HTTPException(status_code=404, detail="Game not found")
 
     if session.status != "created":
@@ -536,10 +551,14 @@ async def stream_game(game_id: str):
 
 
 @app.get("/api/game/{game_id}/history")
-async def get_game_history(game_id: str):
-    """Retrieve complete persisted game history."""
+async def get_game_history(game_id: str, request: Request):
+    """Retrieve complete persisted game history scoped strictly to the owning browser session."""
+    visitor_id = get_existing_visitor_id(request)
+    if not visitor_id:
+        raise HTTPException(status_code=404, detail="Game not found")
+
     try:
-        history = await asyncio.to_thread(GameHistory.load_game, game_id)
+        history = await asyncio.to_thread(GameHistory.load_game, game_id, None, visitor_id)
     except sqlite3.OperationalError as exc:
         logger.error("Database connection failed loading game %s: %s", game_id, exc)
         raise HTTPException(
@@ -553,10 +572,15 @@ async def get_game_history(game_id: str):
 
 
 @app.get("/api/games/list")
-async def list_games(limit: int = Query(default=10, ge=1, le=100)):
-    """List recent persisted games."""
+async def list_games(request: Request, response: Response, limit: int = Query(default=10, ge=1, le=100)):
+    """List recent completed games belonging only to the caller's browser session."""
+    visitor_id, is_new_visitor = get_or_create_visitor_id(request)
+    if is_new_visitor:
+        attach_visitor_cookie(response, visitor_id, request)
+        return {"games": []}
+
     try:
-        games = await asyncio.to_thread(GameHistory.list_games, limit)
+        games = await asyncio.to_thread(GameHistory.list_games, limit, None, False, visitor_id)
         return {"games": games}
     except sqlite3.OperationalError as exc:
         logger.error("Database connection failed: %s", exc)
@@ -574,10 +598,14 @@ async def list_games(limit: int = Query(default=10, ge=1, le=100)):
 
 @app.post("/api/game/{game_id}/poster")
 async def generate_game_poster(game_id: str, request: Request):
-    """Generate a Nano Banana 3 Case File Poster (serialized, idempotent, rate-limited, daily budgeted)."""
+    """Generate a Nano Banana 3 Case File Poster (session-scoped, serialized, idempotent, rate-limited)."""
+    visitor_id = get_existing_visitor_id(request)
+    if not visitor_id:
+        raise HTTPException(status_code=404, detail="Game not found")
+
     lock = _get_poster_lock(game_id)
     async with lock:
-        record = await asyncio.to_thread(GameHistory.load_game, game_id)
+        record = await asyncio.to_thread(GameHistory.load_game, game_id, None, visitor_id)
         if not record:
             raise HTTPException(status_code=404, detail="Game not found")
 

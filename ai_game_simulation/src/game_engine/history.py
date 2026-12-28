@@ -41,8 +41,18 @@ def init_database(db_path: Optional[str] = None) -> str:
                     num_imposters INTEGER NOT NULL,
                     model_config TEXT NOT NULL,
                     result TEXT,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    visitor_id TEXT
                 )
+                """
+            )
+            game_cols = {row[1] for row in cursor.execute("PRAGMA table_info(games)").fetchall()}
+            if "visitor_id" not in game_cols:
+                cursor.execute("ALTER TABLE games ADD COLUMN visitor_id TEXT")
+            cursor.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_games_visitor_created
+                ON games (visitor_id, created_at DESC)
                 """
             )
 
@@ -92,9 +102,15 @@ class GameHistory:
     Manages complete game history and SQLite persistence.
     """
 
-    def __init__(self, game_id: Optional[str] = None, db_path: Optional[str] = None):
+    def __init__(
+        self,
+        game_id: Optional[str] = None,
+        db_path: Optional[str] = None,
+        visitor_id: Optional[str] = None,
+    ):
         self.game_id = game_id or str(uuid.uuid4())
         self.db_path = get_database_path(db_path)
+        self.visitor_id = visitor_id
         self.events: List[Dict[str, Any]] = []
         self._game_started_saved = False
 
@@ -125,8 +141,8 @@ class GameHistory:
             with conn:
                 conn.execute(
                     """
-                    INSERT OR REPLACE INTO games (id, word, category, num_players, num_imposters, model_config)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT OR REPLACE INTO games (id, word, category, num_players, num_imposters, model_config, visitor_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         self.game_id,
@@ -135,6 +151,7 @@ class GameHistory:
                         config.get("num_players", 0),
                         config.get("num_imposters", 0),
                         json.dumps({"config": config, "players": players}),
+                        self.visitor_id,
                     ),
                 )
         self._game_started_saved = True
@@ -387,19 +404,34 @@ class GameHistory:
                 )
 
     @staticmethod
-    def load_game(game_id: str, db_path: Optional[str] = None) -> Optional[Dict[str, Any]]:
-        """Load a complete game and its actions from SQLite."""
+    def load_game(
+        game_id: str,
+        db_path: Optional[str] = None,
+        visitor_id: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Load a complete game and its actions from SQLite (optionally restricted to visitor_id)."""
         resolved = get_database_path(db_path)
         with closing(sqlite3.connect(resolved)) as conn:
             cursor = conn.cursor()
 
-            cursor.execute("SELECT * FROM games WHERE id = ?", (game_id,))
+            cursor.execute(
+                """
+                SELECT id, word, category, num_players, num_imposters, model_config, result, created_at, visitor_id
+                FROM games
+                WHERE id = ?
+                """,
+                (game_id,),
+            )
             game_row = cursor.fetchone()
             if not game_row:
                 return None
 
+            row_visitor_id = game_row[8]
+            if visitor_id is not None and row_visitor_id != visitor_id:
+                return None
+
             cursor.execute(
-                "SELECT * FROM actions WHERE game_id = ? ORDER BY id",
+                "SELECT id, game_id, round, player_id, player_model, role, action_type, data, timestamp FROM actions WHERE game_id = ? ORDER BY id",
                 (game_id,),
             )
             action_rows = cursor.fetchall()
@@ -416,7 +448,7 @@ class GameHistory:
                     "result",
                     "created_at",
                 ],
-                game_row,
+                game_row[:8],
             )
         )
         if game_dict.get("result"):
@@ -467,28 +499,56 @@ class GameHistory:
         limit: int = 10,
         db_path: Optional[str] = None,
         include_unfinished: bool = False,
+        visitor_id: Optional[str] = None,
     ) -> List[Dict[str, Any]]:
         """List recent completed games ordered by creation timestamp descending."""
         resolved = get_database_path(db_path)
-        query = (
-            """
-            SELECT id, word, category, num_players, num_imposters, created_at, result
-            FROM games
-            ORDER BY created_at DESC
-            LIMIT ?
-            """
-            if include_unfinished
-            else """
-            SELECT id, word, category, num_players, num_imposters, created_at, result
-            FROM games
-            WHERE result IS NOT NULL
-            ORDER BY created_at DESC
-            LIMIT ?
-            """
-        )
         with closing(sqlite3.connect(resolved)) as conn:
             cursor = conn.cursor()
-            cursor.execute(query, (limit,))
+            if visitor_id is not None:
+                if include_unfinished:
+                    cursor.execute(
+                        """
+                        SELECT id, word, category, num_players, num_imposters, created_at, result
+                        FROM games
+                        WHERE visitor_id = ?
+                        ORDER BY created_at DESC
+                        LIMIT ?
+                        """,
+                        (visitor_id, limit),
+                    )
+                else:
+                    cursor.execute(
+                        """
+                        SELECT id, word, category, num_players, num_imposters, created_at, result
+                        FROM games
+                        WHERE result IS NOT NULL AND visitor_id = ?
+                        ORDER BY created_at DESC
+                        LIMIT ?
+                        """,
+                        (visitor_id, limit),
+                    )
+            elif include_unfinished:
+                cursor.execute(
+                    """
+                    SELECT id, word, category, num_players, num_imposters, created_at, result
+                    FROM games
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                )
+            else:
+                cursor.execute(
+                    """
+                    SELECT id, word, category, num_players, num_imposters, created_at, result
+                    FROM games
+                    WHERE result IS NOT NULL
+                    ORDER BY created_at DESC
+                    LIMIT ?
+                    """,
+                    (limit,),
+                )
             rows = cursor.fetchall()
 
         games = []

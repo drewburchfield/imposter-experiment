@@ -31,11 +31,17 @@ VISITOR_ID_RE = re.compile(r"^[a-f0-9-]{36}$")
 TURNSTILE_VERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 
 
+def get_existing_visitor_id(request: Request) -> Optional[str]:
+    """Return the caller's existing visitor cookie if valid, else None."""
+    raw = (request.cookies.get(VISITOR_COOKIE_NAME) or "").strip().lower()
+    return raw if VISITOR_ID_RE.match(raw) else None
+
+
 def get_or_create_visitor_id(request: Request) -> tuple[str, bool]:
     """Read sticky visitor cookie or mint a new UUIDv4 to identify returning browsers across IP changes."""
-    raw = (request.cookies.get(VISITOR_COOKIE_NAME) or "").strip().lower()
-    if VISITOR_ID_RE.match(raw):
-        return raw, False
+    existing = get_existing_visitor_id(request)
+    if existing:
+        return existing, False
     return str(uuid.uuid4()), True
 
 
